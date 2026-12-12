@@ -373,11 +373,7 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
             </button>
 
             <div className="min-w-0">
-              <div className="text-[11px] text-amber-800/80 font-mono tabular-nums truncate">
-                {course.name} · {completedCount}/{lessons.length} Stops · {completedCheckpointsCount}/
-                {totalCheckpoints} Gates
-              </div>
-              <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
+              <h1 className="font-display text-[17px] font-bold tracking-tight text-slate-900">
                 Golden Thread Road
               </h1>
             </div>

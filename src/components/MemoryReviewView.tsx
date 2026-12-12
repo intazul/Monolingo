@@ -70,9 +70,6 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
               <span>Dashboard</span>
             </button>
             <div>
-              <div className="text-[11px] font-mono text-sky-700 font-semibold">
-                {course.name} · Spaced Repetition Vault
-              </div>
               <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
                 Memory Review
               </h1>

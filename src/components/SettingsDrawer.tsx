@@ -10,12 +10,9 @@ import {
   Trash2,
   Unlock,
   Upload,
-  Wifi,
-  WifiOff,
   X,
 } from 'lucide-react';
 import {COURSES} from '../data/courses';
-import {useOnlineStatus} from '../hooks/useOnlineStatus';
 import type {LanguageCourse, UserProgressState} from '../types/curriculum';
 import {sendLocalPushNotification} from '../utils/storage';
 import {PWAInstallButton} from './PWAInstallButton';
@@ -68,7 +65,6 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   onUpdateReminders,
   onResetProgress,
 }) => {
-  const isOnline = useOnlineStatus();
   const [notifMessage, setNotifMessage] = useState<string | null>(null);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -160,27 +156,15 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     >
       <div className="w-full max-w-md bg-[#FAFBFD] h-full flex flex-col shadow-2xl">
         {/* Drawer Header */}
-        <div className="px-5 py-4 flex items-center justify-between bg-slate-900 text-white">
-          <div>
-            <h2 className="font-display text-lg font-bold tracking-tight">Offline Studio Settings</h2>
-            <p className="text-[11px] text-slate-300 flex items-center gap-1.5 mt-0.5">
-              {isOnline ? (
-                <Wifi className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              ) : (
-                <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              )}
-              <span>
-                {isOnline
-                  ? '100% Offline-Ready · Local cache & fonts bundled.'
-                  : 'Offline Mode Active · Running fully on device.'}
-              </span>
-            </p>
-          </div>
+        <div className="px-5 pt-5 pb-2 flex items-center justify-between">
+          <h2 className="font-display text-xl font-bold tracking-tight text-slate-900">
+            Settings
+          </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="w-9 h-9 rounded-full text-slate-300 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer shrink-0"
+            className="w-9 h-9 rounded-full text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
