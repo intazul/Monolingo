@@ -1,0 +1,1548 @@
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {
+  ArrowRight,
+  BookOpen,
+  Brain,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Gauge,
+  HardDrive,
+  Headphones,
+  Layers,
+  Map as MapIcon,
+  Mic,
+  MicOff,
+  Play,
+  Repeat,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Volume2,
+  X,
+} from 'lucide-react';
+import {CEFR_LEVELS, COURSES} from '../data/courses';
+import {
+  getCourseVisualTheme,
+  getTimeOfDayAtmosphere,
+  getTimeOfDayGreeting,
+} from '../data/courseThemes';
+import type {DeepLesson, DeepTeachItem} from '../data/deepLessons';
+import type {LanguageCourse, UserProgressState} from '../types/curriculum';
+import {
+  evaluatePronunciation,
+  isSpeechRecognitionSupported,
+  playFeedbackTone,
+  speakPhrase,
+  startVoiceRecognition,
+  type PronunciationEvaluation,
+} from '../utils/audioSpeech';
+import {getCourseRetentionStats, type MemoryVaultEntry} from '../utils/srsMemory';
+import {getLast7Days} from '../utils/storage';
+import {FluidProgressOrb} from './FluidProgressOrb';
+
+interface DashboardViewProps {
+  course: LanguageCourse;
+  lessons: DeepLesson[];
+  completedLessonIds: string[];
+  progress: UserProgressState;
+  memoryVault: Record<string, MemoryVaultEntry>;
+  downloadedIds: string[];
+  onStartRoadMap: () => void;
+  onStartLessonDirect: (lesson: DeepLesson) => void;
+  onOpenMemoryReview: () => void;
+  onOpenSettings: () => void;
+  onSelectCourse: (courseId: string) => void;
+  onAwardXP: (xp: number) => void;
+}
+
+type StudioTab = 'next' | 'builder' | 'flash' | 'phrasebook';
+type LanguageFamily = 'all' | 'romance' | 'germanic' | 'asian' | 'more';
+
+interface BuilderTile {
+  id: string;
+  word: string;
+  gloss: string;
+}
+
+const LANGUAGE_FAMILIES: Record<Exclude<LanguageFamily, 'all'>, string[]> = {
+  romance: ['spanish', 'french', 'italian', 'portuguese'],
+  germanic: ['german', 'dutch', 'swedish'],
+  asian: ['japanese', 'mandarin', 'korean', 'hindi', 'vietnamese'],
+  more: ['arabic', 'russian', 'turkish', 'greek'],
+};
+
+const FAMILY_TABS: readonly {id: LanguageFamily; label: string}[] = [
+  {id: 'all', label: 'All'},
+  {id: 'romance', label: 'Romance'},
+  {id: 'germanic', label: 'Germanic'},
+  {id: 'asian', label: 'Asian'},
+  {id: 'more', label: 'More'},
+];
+
+const TIER_ACCENTS: Record<string, string> = {
+  A1: '#10B981',
+  A2: '#0EA5E9',
+  B1: '#14B8A6',
+  B2: '#F59E0B',
+  C1: '#F43F5E',
+  C2: '#6366F1',
+};
+
+function extractBuilderTokens(item: DeepTeachItem): {
+  promptEnglish: string;
+  targetNative: string;
+  tokens: BuilderTile[];
+} {
+  const fromWord =
+    item.wordBreakdown && item.wordBreakdown.length >= 2 ? item.wordBreakdown : null;
+  const fromExample =
+    item.exampleBreakdown && item.exampleBreakdown.length >= 2
+      ? item.exampleBreakdown
+      : null;
+
+  if (fromWord) {
+    return {
+      promptEnglish: item.translation,
+      targetNative: item.term,
+      tokens: fromWord.slice(0, 6).map((tok, i) => ({
+        id: `${item.id}-w-${i}`,
+        word: tok.w,
+        gloss: tok.m,
+      })),
+    };
+  }
+
+  if (fromExample) {
+    return {
+      promptEnglish: item.exampleEnglish,
+      targetNative: item.exampleNative,
+      tokens: fromExample.slice(0, 6).map((tok, i) => ({
+        id: `${item.id}-e-${i}`,
+        word: tok.w,
+        gloss: tok.m,
+      })),
+    };
+  }
+
+  const splitWords = item.exampleNative.split(/\s+/).filter(Boolean).slice(0, 6);
+  return {
+    promptEnglish: item.exampleEnglish,
+    targetNative: item.exampleNative,
+    tokens: splitWords.map((w, i) => ({
+      id: `${item.id}-s-${i}`,
+      word: w,
+      gloss: '',
+    })),
+  };
+}
+
+function deterministicShuffle(tiles: BuilderTile[], seedStr: string): BuilderTile[] {
+  const arr = [...tiles];
+  if (arr.length <= 1) return arr;
+  let hash = 0;
+  for (let i = 0; i < seedStr.length; i++) {
+    hash = (hash * 31 + seedStr.charCodeAt(i)) >>> 0;
+  }
+  for (let i = arr.length - 1; i > 0; i--) {
+    hash = (hash * 1664525 + 1013904223) >>> 0;
+    const j = hash % (i + 1);
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  const sameOrder = arr.every((tile, i) => tile.id === tiles[i].id);
+  if (sameOrder && arr.length >= 2) {
+    const first = arr[0];
+    arr[0] = arr[arr.length - 1];
+    arr[arr.length - 1] = first;
+  }
+  return arr;
+}
+
+export const DashboardView: React.FC<DashboardViewProps> = ({
+  course,
+  lessons,
+  completedLessonIds,
+  progress,
+  memoryVault,
+  downloadedIds,
+  onStartRoadMap,
+  onStartLessonDirect,
+  onOpenMemoryReview,
+  onOpenSettings,
+  onSelectCourse,
+  onAwardXP,
+}) => {
+  const completedSet = useMemo(() => new Set(completedLessonIds), [completedLessonIds]);
+  const completedCount = useMemo(
+    () => lessons.filter((l) => completedSet.has(l.id)).length,
+    [lessons, completedSet]
+  );
+
+  const nextLesson = useMemo(
+    () => lessons.find((l) => !completedSet.has(l.id)) ?? lessons[lessons.length - 1],
+    [lessons, completedSet]
+  );
+
+  const stopsUntilCheckpoint = useMemo(() => {
+    if (nextLesson.lessonKind === 'checkpoint' || nextLesson.lessonKind === 'capstone') {
+      return 0;
+    }
+    const nextCheckpoint = lessons.find(
+      (l) =>
+        l.lessonNumber >= nextLesson.lessonNumber &&
+        (l.lessonKind === 'checkpoint' || l.lessonKind === 'capstone')
+    );
+    return nextCheckpoint ? nextCheckpoint.lessonNumber - nextLesson.lessonNumber : 0;
+  }, [lessons, nextLesson]);
+
+  const retention = useMemo(
+    () => getCourseRetentionStats(memoryVault, course.id),
+    [memoryVault, course.id]
+  );
+
+  const theme = useMemo(() => getCourseVisualTheme(course.id), [course.id]);
+  const greeting = useMemo(() => getTimeOfDayGreeting(theme), [theme]);
+  const atmosphere = useMemo(() => getTimeOfDayAtmosphere(), []);
+
+  const streakDays7 = useMemo(
+    () =>
+      getLast7Days().map((d) => ({
+        dateKey: d.dateKey,
+        label: d.label,
+        active: progress.practiceDates.includes(d.dateKey),
+      })),
+    [progress.practiceDates]
+  );
+
+  const currentChapterItems = useMemo(() => {
+    const chapterLessons = lessons.filter(
+      (l) => l.unitNumber === nextLesson.unitNumber && l.lessonKind === 'lesson'
+    );
+    const items = chapterLessons.flatMap((l) => l.teachItems);
+    return items.length > 0 ? items : nextLesson.teachItems;
+  }, [lessons, nextLesson]);
+
+  const previewItems = useMemo(() => nextLesson.teachItems.slice(0, 4), [nextLesson]);
+
+  const builderItems = useMemo(() => {
+    const multi = nextLesson.teachItems.filter(
+      (it) =>
+        (it.wordBreakdown && it.wordBreakdown.length >= 2) ||
+        (it.exampleBreakdown && it.exampleBreakdown.length >= 2)
+    );
+    return (multi.length > 0 ? multi : currentChapterItems).slice(0, 4);
+  }, [nextLesson, currentChapterItems]);
+
+  const flashDeck = useMemo(() => currentChapterItems.slice(0, 12), [currentChapterItems]);
+
+  const micSupported = useMemo(() => isSpeechRecognitionSupported(), []);
+
+  // Language switcher & audio speed state
+  const [courseMenuOpen, setCourseMenuOpen] = useState(false);
+  const [familyFilter, setFamilyFilter] = useState<LanguageFamily>('all');
+  const [courseSearch, setCourseSearch] = useState('');
+  const [slowAudio, setSlowAudio] = useState(false);
+
+  // Studio tabs & speech state
+  const [studioTab, setStudioTab] = useState<StudioTab>('next');
+  const [selectedWordIdx, setSelectedWordIdx] = useState(0);
+  const [speakingKey, setSpeakingKey] = useState<string | null>(null);
+  const [listening, setListening] = useState(false);
+  const [spokenEval, setSpokenEval] = useState<PronunciationEvaluation | null>(null);
+  const [spokenError, setSpokenError] = useState<string | null>(null);
+  const stopRecRef = useRef<(() => void) | null>(null);
+
+  // Word Builder state
+  const [builderIdx, setBuilderIdx] = useState(0);
+  const [pickedTileIds, setPickedTileIds] = useState<string[]>([]);
+  const [showBuilderGloss, setShowBuilderGloss] = useState(true);
+  const [solvedBuilderIds, setSolvedBuilderIds] = useState<string[]>([]);
+  const [builderStatus, setBuilderStatus] = useState<'idle' | 'correct' | 'wrong'>('idle');
+
+  // Flash Drill state (new offline flip-card practice mode)
+  const [flashIdx, setFlashIdx] = useState(0);
+  const [flashFlipped, setFlashFlipped] = useState(false);
+  const [flashMasteredIds, setFlashMasteredIds] = useState<string[]>([]);
+
+  // Phrasebook filter state
+  const [phraseQuery, setPhraseQuery] = useState('');
+
+  // Quick 1-Min Audio Warm-Up Challenge State
+  const [warmUpOpen, setWarmUpOpen] = useState(false);
+  const [warmUpPicked, setWarmUpPicked] = useState<number | null>(null);
+
+  useEffect(() => {
+    setSelectedWordIdx(0);
+    setBuilderIdx(0);
+    setPickedTileIds([]);
+    setBuilderStatus('idle');
+    setFlashIdx(0);
+    setFlashFlipped(false);
+    setPhraseQuery('');
+    setSpokenEval(null);
+    setSpokenError(null);
+    setWarmUpPicked(null);
+  }, [course.id, nextLesson.id]);
+
+  const activePreviewItem = previewItems[selectedWordIdx] ?? previewItems[0];
+  const activeBuilderItem = builderItems[builderIdx] ?? builderItems[0];
+  const activeFlashItem = flashDeck[flashIdx] ?? flashDeck[0];
+
+  const builderPuzzle = useMemo(() => {
+    if (!activeBuilderItem) return null;
+    const extracted = extractBuilderTokens(activeBuilderItem);
+    return {
+      ...extracted,
+      shuffled: deterministicShuffle(extracted.tokens, activeBuilderItem.id),
+    };
+  }, [activeBuilderItem]);
+
+  const filteredSwitcherCourses = useMemo(() => {
+    const q = courseSearch.trim().toLowerCase();
+    return COURSES.filter((c) => {
+      if (familyFilter !== 'all' && !LANGUAGE_FAMILIES[familyFilter].includes(c.id)) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.nativeName.toLowerCase().includes(q) ||
+        c.id.toLowerCase().includes(q)
+      );
+    });
+  }, [familyFilter, courseSearch]);
+
+  const filteredChapterPhrases = useMemo(() => {
+    const q = phraseQuery.trim().toLowerCase();
+    if (!q) return currentChapterItems;
+    return currentChapterItems.filter(
+      (it) =>
+        it.term.toLowerCase().includes(q) ||
+        it.translation.toLowerCase().includes(q) ||
+        it.phonetic.toLowerCase().includes(q)
+    );
+  }, [currentChapterItems, phraseQuery]);
+
+  const warmUpChallenge = useMemo(() => {
+    const items = nextLesson.teachItems;
+    const target = items[items.length > 1 ? 1 : 0];
+    const distractors = lessons
+      .slice(Math.max(0, nextLesson.lessonNumber - 1), nextLesson.lessonNumber + 4)
+      .flatMap((l) => l.teachItems)
+      .map((it) => it.translation)
+      .filter((tr, i, arr) => tr !== target.translation && arr.indexOf(tr) === i)
+      .slice(0, 2);
+
+    while (distractors.length < 2) {
+      distractors.push(distractors.length === 0 ? 'Where is the exit?' : 'Two coffees, please');
+    }
+
+    const opts = [target.translation, ...distractors];
+    const shift = nextLesson.lessonNumber % opts.length;
+    const rotated = opts.map((_, i) => opts[(i - shift + opts.length) % opts.length]);
+
+    return {
+      target,
+      options: rotated,
+      correctIdx: rotated.indexOf(target.translation),
+    };
+  }, [lessons, nextLesson]);
+
+  const playAudio = (text: string, key: string) => {
+    speakPhrase(text, {
+      lang: course.speechLang,
+      slow: slowAudio,
+      onStart: () => setSpeakingKey(key),
+      onEnd: () => setSpeakingKey(null),
+    });
+  };
+
+  const handleSpeakFeatured = () => {
+    if (!activePreviewItem) return;
+    if (listening) {
+      stopRecRef.current?.();
+      setListening(false);
+      return;
+    }
+    setSpokenError(null);
+    setSpokenEval(null);
+    setListening(true);
+    stopRecRef.current = startVoiceRecognition(course.speechLang, {
+      onResult: ({transcript}) => {
+        const res = evaluatePronunciation(activePreviewItem.term, transcript);
+        setSpokenEval(res);
+        if (res.score >= 55) playFeedbackTone('success');
+      },
+      onError: (msg) => setSpokenError(msg),
+      onEnd: () => setListening(false),
+    });
+  };
+
+  const handleOpenWarmUp = () => {
+    setWarmUpPicked(null);
+    setWarmUpOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        playAudio(warmUpChallenge.target.term, 'warmup');
+      }
+      return next;
+    });
+  };
+
+  const handlePickWarmUp = (idx: number) => {
+    if (warmUpPicked !== null) return;
+    setWarmUpPicked(idx);
+    if (idx === warmUpChallenge.correctIdx) {
+      playFeedbackTone('success');
+      onAwardXP(5);
+    } else {
+      playFeedbackTone('retry');
+    }
+  };
+
+  const handleSelectBuilderTile = (tileId: string) => {
+    if (!builderPuzzle || !activeBuilderItem) return;
+    if (pickedTileIds.includes(tileId)) return;
+    const nextPicked = [...pickedTileIds, tileId];
+    setPickedTileIds(nextPicked);
+
+    if (nextPicked.length === builderPuzzle.tokens.length) {
+      const builtWords = nextPicked.map(
+        (id) => builderPuzzle.tokens.find((t) => t.id === id)?.word ?? ''
+      );
+      const expectedWords = builderPuzzle.tokens.map((t) => t.word);
+      const isMatch = builtWords.every((w, idx) => w === expectedWords[idx]);
+      if (isMatch) {
+        setBuilderStatus('correct');
+        playFeedbackTone('success');
+        playAudio(builderPuzzle.targetNative, `builder-win-${activeBuilderItem.id}`);
+        if (!solvedBuilderIds.includes(activeBuilderItem.id)) {
+          setSolvedBuilderIds((prev) => [...prev, activeBuilderItem.id]);
+          onAwardXP(5);
+        }
+      } else {
+        setBuilderStatus('wrong');
+        playFeedbackTone('retry');
+      }
+    } else {
+      setBuilderStatus('idle');
+    }
+  };
+
+  const handleRemoveBuilderTile = (tileId: string) => {
+    setPickedTileIds((prev) => prev.filter((id) => id !== tileId));
+    setBuilderStatus('idle');
+  };
+
+  const handleStepBuilder = (delta: number) => {
+    if (builderItems.length === 0) return;
+    const next = (builderIdx + delta + builderItems.length) % builderItems.length;
+    setBuilderIdx(next);
+    setPickedTileIds([]);
+    setBuilderStatus('idle');
+  };
+
+  const handleGradeFlash = (mastered: boolean) => {
+    if (!activeFlashItem) return;
+    if (mastered) {
+      playFeedbackTone('success');
+      if (!flashMasteredIds.includes(activeFlashItem.id)) {
+        setFlashMasteredIds((prev) => [...prev, activeFlashItem.id]);
+        onAwardXP(3);
+      }
+    } else {
+      playFeedbackTone('flip');
+    }
+    setFlashFlipped(false);
+    setFlashIdx((prev) => (prev + 1) % Math.max(1, flashDeck.length));
+  };
+
+  const isFeaturedSpeaking = speakingKey === 'featured';
+
+  return (
+    <div className="relative min-h-[calc(100dvh-3.75rem)] w-full overflow-x-hidden flex flex-col justify-between">
+      {/* Serene Course-Reactive Atmospheric Canvas */}
+      <div
+        className="pointer-events-none fixed inset-0 -z-0 transition-all duration-700"
+        style={{backgroundImage: `${theme.meshStyle}, ${atmosphere.tintMesh}`}}
+        aria-hidden="true"
+      />
+
+      {/* Main Architectural Stage */}
+      <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-3 sm:py-4 flex-1 flex flex-col justify-center gap-4 sm:gap-5">
+        {/* Row 1: Editorial Greeting + Language Switcher + Quick Actions */}
+        <section className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <h1
+              className="font-display text-2xl sm:text-[32px] font-bold tracking-tight text-slate-950 text-balance leading-tight"
+              dir={course.rtl ? 'rtl' : 'ltr'}
+            >
+              {greeting.native}
+            </h1>
+
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 font-medium">
+              <span>{greeting.english}</span>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setCourseMenuOpen((o) => !o)}
+                aria-expanded={courseMenuOpen}
+                className={`inline-flex items-center gap-1 font-semibold underline decoration-2 underline-offset-4 cursor-pointer whitespace-nowrap shrink-0 ${theme.accentTextClass}`}
+              >
+                <span>
+                  {course.name} ({course.nativeName})
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    courseMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono text-[11px] tabular-nums text-slate-500">
+                {COURSES.length} Languages · 36 Chapters · {lessons.length} Stops
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenWarmUp}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                warmUpOpen
+                  ? 'bg-slate-900 text-white shadow-sm'
+                  : 'bg-white/95 hover:bg-white text-slate-800 shadow-[0_4px_16px_rgba(15,23,42,0.06)]'
+              }`}
+            >
+              <Headphones className="w-3.5 h-3.5 shrink-0" />
+              <span>1-Min Warm-Up</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/95 hover:bg-white text-slate-700 shadow-[0_4px_16px_rgba(15,23,42,0.06)] text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0"
+              title="Manage offline language vault and local backups"
+            >
+              <HardDrive className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span className="font-mono tabular-nums">
+                {downloadedIds.length}/{COURSES.length} Offline
+              </span>
+            </button>
+          </div>
+        </section>
+
+        {/* Expandable 16-Language Family-Filtered Switcher Panel */}
+        {courseMenuOpen && (
+          <section className="p-4 sm:p-5 rounded-[26px] bg-white/95 backdrop-blur-xl shadow-[0_24px_60px_rgba(15,23,42,0.10)] animate-xp-rise space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1 p-1 rounded-full bg-slate-100/90 overflow-x-auto max-w-full">
+                {FAMILY_TABS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFamilyFilter(tab.id)}
+                    className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      familyFilter === tab.id
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-950'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 flex-1 sm:flex-none min-w-[200px]">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={courseSearch}
+                    onChange={(e) => setCourseSearch(e.target.value)}
+                    placeholder="Filter 16 offline languages…"
+                    aria-label="Filter languages"
+                    className="w-full pl-8 pr-7 py-1.5 rounded-full bg-slate-100/90 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/60"
+                  />
+                  {courseSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setCourseSearch('')}
+                      aria-label="Clear filter"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setCourseMenuOpen(false)}
+                  aria-label="Close language switcher"
+                  className="p-1.5 rounded-full text-slate-400 hover:text-slate-800 hover:bg-slate-100 cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {filteredSwitcherCourses.map((c) => {
+                const selected = c.id === course.id;
+                const isOfflineSaved = downloadedIds.includes(c.id);
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectCourse(c.id);
+                      setCourseMenuOpen(false);
+                    }}
+                    className={`px-3.5 py-2.5 rounded-2xl text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                      selected
+                        ? 'bg-slate-900 text-white shadow-sm'
+                        : 'bg-slate-50/90 hover:bg-slate-100 text-slate-900'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold truncate">{c.name}</div>
+                      <div
+                        className={`text-[10px] truncate ${
+                          selected ? 'text-slate-300' : 'text-slate-500'
+                        }`}
+                      >
+                        {c.nativeName} · {isOfflineSaved ? 'Saved' : 'Ready'}
+                      </div>
+                    </div>
+                    {selected && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+            {filteredSwitcherCourses.length === 0 && (
+              <p className="text-xs text-slate-500 text-center py-1">
+                No languages matched “{courseSearch}”.
+              </p>
+            )}
+          </section>
+        )}
+
+        {/* Expandable 1-Minute Quick Audio Warm-Up Strip */}
+        {warmUpOpen && (
+          <section className="p-4 rounded-[24px] bg-slate-900 text-white shadow-[0_18px_46px_rgba(15,23,42,0.18)] animate-xp-rise">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2 text-[11px] font-mono text-emerald-300">
+                  <span>Quick Ear Check</span>
+                  <span aria-hidden="true">·</span>
+                  <span>+5 XP</span>
+                </div>
+                <div className="text-sm font-bold text-white truncate">
+                  What does “{warmUpChallenge.target.term}” mean?
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => playAudio(warmUpChallenge.target.term, 'warmup')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>Replay Audio</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWarmUpOpen(false)}
+                  aria-label="Close warm-up"
+                  className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {warmUpChallenge.options.map((opt, idx) => {
+                const picked = warmUpPicked !== null;
+                const isRight = idx === warmUpChallenge.correctIdx;
+                const isChoice = idx === warmUpPicked;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    disabled={picked}
+                    onClick={() => handlePickWarmUp(idx)}
+                    className={`px-3.5 py-2 rounded-xl text-left text-xs font-semibold transition-all cursor-pointer truncate ${
+                      picked
+                        ? isRight
+                          ? 'bg-emerald-500 text-white'
+                          : isChoice
+                          ? 'bg-rose-500/80 text-white'
+                          : 'bg-white/10 text-slate-400'
+                        : 'bg-white/10 hover:bg-white/20 text-white'
+                    }`}
+                  >
+                    {opt}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Row 2: Main 12-Column Atelier Split (Mastery Dial + Obsidian Practice Studio) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch w-full">
+          {/* Left Column: Sculpted Porcelain Chronometer Mastery Dial */}
+          <div className="lg:col-span-5 w-full min-w-0 flex flex-col">
+            <div className="flex-1 rounded-[30px] bg-white/95 backdrop-blur-xl shadow-[0_20px_54px_rgba(15,23,42,0.06)] p-5 sm:p-6 flex flex-col justify-between gap-4 overflow-hidden">
+              {/* Subtle Editorial Card Kicker */}
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                <span className="font-semibold text-slate-800 truncate">
+                  {course.name} Mastery Dial
+                </span>
+                <span className="font-mono text-[11px] tabular-nums shrink-0">
+                  CEFR {nextLesson.level} · Ch {nextLesson.unitNumber}/36
+                </span>
+              </div>
+
+              {/* Precision Concentric Rings */}
+              <div className="flex-1 flex items-center justify-center py-1">
+                <FluidProgressOrb
+                  completedCount={completedCount}
+                  totalCount={lessons.length}
+                  todayXP={progress.todayXP}
+                  dailyGoalXP={progress.reminders.dailyGoalXP}
+                  retentionPct={retention.retentionPct}
+                  streakDays={progress.streakDays}
+                  courseName={course.name}
+                  theme={theme}
+                  streakDays7={streakDays7}
+                />
+              </div>
+
+              {/* Primary Launch Bar + Clean Inline Links */}
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2 w-full">
+                  <button
+                    type="button"
+                    onClick={() => onStartLessonDirect(nextLesson)}
+                    className={`flex-1 min-w-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full active:scale-[0.99] text-xs sm:text-[13px] font-semibold transition-all duration-200 min-h-[44px] cursor-pointer ${theme.primaryBtnClass}`}
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                    <span className="truncate">
+                      {nextLesson.lessonKind === 'lesson'
+                        ? `Start Stop ${nextLesson.lessonNumber} · ${nextLesson.title}`
+                        : nextLesson.lessonKind === 'revision'
+                        ? `Start Ch ${nextLesson.unitNumber} Revision`
+                        : nextLesson.title}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onStartRoadMap}
+                    aria-label={`Open ${lessons.length}-stop Golden Thread road map`}
+                    title="Open Golden Thread Road Map"
+                    className="w-[44px] h-[44px] rounded-full bg-slate-100 hover:bg-amber-100 text-slate-800 hover:text-amber-800 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                  >
+                    <MapIcon className="w-[18px] h-[18px]" />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] font-medium text-slate-500">
+                  <button
+                    type="button"
+                    onClick={onStartRoadMap}
+                    className="inline-flex items-center gap-1 hover:text-amber-700 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span>
+                      {nextLesson.lessonKind === 'revision'
+                        ? `Chapter ${nextLesson.unitNumber} Revision`
+                        : stopsUntilCheckpoint === 0
+                        ? 'Checkpoint Gate Ready'
+                        : `Checkpoint in ${stopsUntilCheckpoint} ${
+                            stopsUntilCheckpoint === 1 ? 'stop' : 'stops'
+                          }`}
+                    </span>
+                  </button>
+
+                  <span aria-hidden="true">·</span>
+
+                  <button
+                    type="button"
+                    onClick={onOpenMemoryReview}
+                    className="inline-flex items-center gap-1 hover:text-sky-700 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Brain className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                    <span className="tabular-nums">
+                      {retention.dueCount > 0
+                        ? `${retention.dueCount} due in vault`
+                        : `${retention.learnedCount} saved in vault`}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Column: Obsidian Spotlight + 4-Mode Interactive Offline Studio */}
+          <div className="lg:col-span-7 w-full min-w-0 flex flex-col">
+            <div className="flex-1 rounded-[30px] bg-white/95 backdrop-blur-xl shadow-[0_20px_54px_rgba(15,23,42,0.06)] overflow-hidden max-w-full flex flex-col">
+              {/* Zone A: Signature Deep Obsidian Hero Banner */}
+              <div className="relative bg-gradient-to-br from-slate-950 via-[#0F1D32] to-[#13293D] text-white p-4 sm:p-5 overflow-hidden">
+                <div
+                  className="pointer-events-none absolute -top-12 -right-10 w-52 h-52 rounded-full blur-3xl opacity-35"
+                  style={{background: theme.dailyGradStart}}
+                  aria-hidden="true"
+                />
+                <div
+                  className="pointer-events-none absolute -bottom-16 left-10 w-44 h-44 rounded-full blur-3xl opacity-25"
+                  style={{background: theme.masteryStroke}}
+                  aria-hidden="true"
+                />
+
+                <div className="relative z-10 flex items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="text-[11px] font-mono text-emerald-300/90 truncate tabular-nums">
+                      {nextLesson.unitTitle} · Stop {nextLesson.lessonNumber} of {lessons.length}
+                    </div>
+                    <h2 className="font-display text-lg sm:text-2xl font-bold leading-snug text-white truncate">
+                      {nextLesson.title}
+                    </h2>
+                    <p className="text-xs text-slate-300 truncate">{nextLesson.grammarRule}</p>
+                  </div>
+
+                  {/* Integrated Studio Audio & Pronunciation Controls */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setSlowAudio((s) => !s)}
+                      title="Toggle local speech playback speed"
+                      className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-full text-[11px] font-mono font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        slowAudio
+                          ? 'bg-sky-500 text-white'
+                          : 'bg-white/12 hover:bg-white/22 text-slate-100'
+                      }`}
+                    >
+                      <Gauge className="w-3.5 h-3.5 shrink-0" />
+                      <span>{slowAudio ? '0.75x' : '1.0x'}</span>
+                    </button>
+
+                    {activePreviewItem && (
+                      <>
+                        <div className="relative">
+                          {isFeaturedSpeaking && (
+                            <span className="absolute inset-0 rounded-full bg-emerald-400/50 animate-audio-ripple pointer-events-none" />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => playAudio(activePreviewItem.term, 'featured')}
+                            aria-label="Listen to selected phrase"
+                            title={`Listen (${slowAudio ? '0.75x' : '1.0x'})`}
+                            className={`relative z-10 w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                              isFeaturedSpeaking
+                                ? 'bg-emerald-500 text-white'
+                                : 'bg-white/15 hover:bg-white/25 text-white'
+                            }`}
+                          >
+                            <Volume2 className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        {micSupported && (
+                          <div className="relative">
+                            {listening && (
+                              <span className="absolute inset-0 rounded-full bg-rose-400/55 animate-audio-ripple pointer-events-none" />
+                            )}
+                            <button
+                              type="button"
+                              onClick={handleSpeakFeatured}
+                              aria-label="Practice speaking selected phrase"
+                              title="Speak & Score"
+                              className={`relative z-10 w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                                listening
+                                  ? 'bg-rose-500 text-white'
+                                  : 'bg-white/15 hover:bg-white/25 text-white'
+                              }`}
+                            >
+                              {listening ? (
+                                <MicOff className="w-4 h-4" />
+                              ) : (
+                                <Mic className="w-4 h-4" />
+                              )}
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Zone B: Interactive 4-Mode Offline Practice Studio Body */}
+              <div className="p-4 sm:p-5 space-y-3.5 flex-1 flex flex-col min-w-0">
+                {/* Zero-Overflow 4-Tab Segmented Control */}
+                <div
+                  role="tablist"
+                  aria-label="Offline practice studio modes"
+                  className="grid grid-cols-4 gap-1 p-1 rounded-full bg-slate-100/95 w-full min-w-0 max-w-full"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={studioTab === 'next'}
+                    onClick={() => setStudioTab('next')}
+                    className={`inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold transition-all cursor-pointer whitespace-nowrap min-w-0 ${
+                      studioTab === 'next'
+                        ? 'bg-white text-slate-950 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-950'
+                    }`}
+                  >
+                    <Sparkles className="hidden sm:block w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="truncate">Preview</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={studioTab === 'builder'}
+                    onClick={() => setStudioTab('builder')}
+                    className={`inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold transition-all cursor-pointer whitespace-nowrap min-w-0 ${
+                      studioTab === 'builder'
+                        ? 'bg-white text-slate-950 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-950'
+                    }`}
+                  >
+                    <Layers className="hidden sm:block w-3.5 h-3.5 text-sky-600 shrink-0" />
+                    <span className="truncate">Builder</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={studioTab === 'flash'}
+                    onClick={() => setStudioTab('flash')}
+                    className={`inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold transition-all cursor-pointer whitespace-nowrap min-w-0 ${
+                      studioTab === 'flash'
+                        ? 'bg-white text-slate-950 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-950'
+                    }`}
+                  >
+                    <Repeat className="hidden sm:block w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <span className="truncate">Flash Drill</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={studioTab === 'phrasebook'}
+                    onClick={() => setStudioTab('phrasebook')}
+                    className={`inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold transition-all cursor-pointer whitespace-nowrap min-w-0 ${
+                      studioTab === 'phrasebook'
+                        ? 'bg-white text-slate-950 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-950'
+                    }`}
+                  >
+                    <BookOpen className="hidden sm:block w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span className="truncate">Phrasebook</span>
+                  </button>
+                </div>
+
+                {/* MODE 1: LESSON PREVIEW + WORD-BY-WORD GLOSS */}
+                {studioTab === 'next' && (
+                  <div className="space-y-3 flex-1 flex flex-col justify-between">
+                    <div className="grid grid-cols-2 gap-2">
+                      {previewItems.map((item, idx) => {
+                        const active = idx === selectedWordIdx;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedWordIdx(idx);
+                              setSpokenEval(null);
+                              setSpokenError(null);
+                              playAudio(item.term, `preview-${idx}`);
+                            }}
+                            className={`text-left px-3.5 py-2.5 rounded-2xl transition-all cursor-pointer min-w-0 flex items-center justify-between gap-2 ${
+                              active
+                                ? 'bg-slate-900 text-white shadow-sm'
+                                : 'bg-slate-50 hover:bg-slate-100 text-slate-900'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div
+                                className="text-xs font-bold truncate"
+                                dir={course.rtl ? 'rtl' : 'ltr'}
+                              >
+                                {item.term}
+                              </div>
+                              <div
+                                className={`text-[11px] truncate ${
+                                  active ? 'text-slate-300' : 'text-slate-500'
+                                }`}
+                              >
+                                {item.translation}
+                              </div>
+                            </div>
+                            <Volume2
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                speakingKey === `preview-${idx}`
+                                  ? 'text-emerald-400'
+                                  : active
+                                  ? 'text-emerald-300'
+                                  : 'text-slate-400'
+                              }`}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {activePreviewItem && (
+                      <div className="p-4 rounded-2xl bg-[#F7F9FC] space-y-2.5">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div
+                            className="font-display text-lg font-bold text-slate-950 truncate"
+                            dir={course.rtl ? 'rtl' : 'ltr'}
+                          >
+                            {activePreviewItem.term}
+                          </div>
+                          <span className="text-[11px] font-mono text-slate-500 truncate shrink-0 max-w-[46%]">
+                            /{activePreviewItem.phonetic}/
+                          </span>
+                        </div>
+
+                        <div className="text-xs font-semibold text-emerald-700 truncate">
+                          {activePreviewItem.translation}
+                        </div>
+
+                        {(activePreviewItem.wordBreakdown?.length ||
+                          activePreviewItem.exampleBreakdown?.length) && (
+                          <div
+                            className="flex flex-wrap gap-1.5"
+                            dir={course.rtl ? 'rtl' : 'ltr'}
+                          >
+                            {(
+                              activePreviewItem.wordBreakdown ??
+                              activePreviewItem.exampleBreakdown ??
+                              []
+                            )
+                              .slice(0, 6)
+                              .map((tok, tIdx) => (
+                                <span
+                                  key={`${tok.w}-${tIdx}`}
+                                  className="inline-flex items-baseline gap-1 px-2.5 py-1 rounded-xl bg-white shadow-[0_1px_4px_rgba(15,23,42,0.05)] text-[11px] leading-tight"
+                                >
+                                  <span className="font-semibold text-slate-950">{tok.w}</span>
+                                  <span className="text-slate-500" dir="ltr">
+                                    = {tok.m}
+                                  </span>
+                                </span>
+                              ))}
+                          </div>
+                        )}
+
+                        {(spokenEval || spokenError) && (
+                          <div className="px-3 py-2 rounded-xl bg-white text-xs font-medium shadow-xs">
+                            {spokenError ? (
+                              <span className="text-rose-700">{spokenError}</span>
+                            ) : (
+                              spokenEval && (
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-slate-700 truncate">
+                                    {spokenEval.feedback}
+                                  </span>
+                                  <span className="font-mono font-bold text-emerald-700 shrink-0 tabular-nums">
+                                    {spokenEval.score}%
+                                  </span>
+                                </div>
+                              )
+                            )}
+                          </div>
+                        )}
+
+                        <p className="text-[11px] text-slate-600 leading-snug truncate">
+                          <span className="font-semibold text-amber-700">Tip: </span>
+                          {activePreviewItem.memoryTip}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* MODE 2: INTERACTIVE WORD BUILDER */}
+                {studioTab === 'builder' && builderPuzzle && activeBuilderItem && (
+                  <div className="space-y-3 flex-1 flex flex-col justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-slate-600 font-medium">
+                        Arrange words in native order to earn +5 XP offline.
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setShowBuilderGloss((g) => !g)}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                            showBuilderGloss
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          {showBuilderGloss ? 'Gloss On' : 'Gloss Off'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleStepBuilder(-1)}
+                          aria-label="Previous phrase"
+                          className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="text-[11px] font-mono tabular-nums text-slate-600 px-1">
+                          {builderIdx + 1}/{builderItems.length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleStepBuilder(1)}
+                          aria-label="Next phrase"
+                          className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-[#F7F9FC] flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-mono text-sky-700 font-semibold">
+                          Build in {course.name}
+                        </div>
+                        <div className="text-sm font-bold text-slate-950 truncate">
+                          “{builderPuzzle.promptEnglish}”
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            playAudio(
+                              builderPuzzle.targetNative,
+                              `builder-hint-${activeBuilderItem.id}`
+                            )
+                          }
+                          aria-label="Hear target phrase"
+                          className="w-8 h-8 rounded-full bg-white hover:bg-sky-100 text-sky-700 shadow-xs flex items-center justify-center cursor-pointer"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPickedTileIds([]);
+                            setBuilderStatus('idle');
+                          }}
+                          aria-label="Reset tiles"
+                          className="w-8 h-8 rounded-full bg-white hover:bg-slate-100 text-slate-600 shadow-xs flex items-center justify-center cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      className={`min-h-[58px] p-3 rounded-2xl flex flex-wrap items-center gap-1.5 transition-colors ${
+                        builderStatus === 'correct'
+                          ? 'bg-emerald-50'
+                          : builderStatus === 'wrong'
+                          ? 'bg-rose-50'
+                          : 'bg-slate-100/80'
+                      }`}
+                      dir={course.rtl ? 'rtl' : 'ltr'}
+                    >
+                      {pickedTileIds.length === 0 ? (
+                        <span className="text-xs text-slate-400" dir="ltr">
+                          Tap scrambled word tiles below to assemble this phrase…
+                        </span>
+                      ) : (
+                        pickedTileIds.map((id) => {
+                          const tile = builderPuzzle.tokens.find((t) => t.id === id);
+                          if (!tile) return null;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => handleRemoveBuilderTile(id)}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs ${
+                                builderStatus === 'correct'
+                                  ? 'bg-emerald-600 text-white'
+                                  : builderStatus === 'wrong'
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-white text-slate-950 hover:bg-rose-50'
+                              }`}
+                            >
+                              {tile.word}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2" dir={course.rtl ? 'rtl' : 'ltr'}>
+                      {builderPuzzle.shuffled.map((tile) => {
+                        const used = pickedTileIds.includes(tile.id);
+                        return (
+                          <button
+                            key={tile.id}
+                            type="button"
+                            disabled={used}
+                            onClick={() => handleSelectBuilderTile(tile.id)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all inline-flex items-baseline gap-1.5 ${
+                              used
+                                ? 'bg-slate-100 text-slate-300 cursor-default'
+                                : 'bg-white hover:bg-sky-50 text-slate-950 shadow-[0_2px_8px_rgba(15,23,42,0.06)] cursor-pointer active:scale-95'
+                            }`}
+                          >
+                            <span>{tile.word}</span>
+                            {showBuilderGloss && tile.gloss && !used && (
+                              <span className="text-[10px] font-normal text-slate-500" dir="ltr">
+                                ({tile.gloss})
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {builderStatus !== 'idle' && (
+                      <div
+                        className={`px-3.5 py-2 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold ${
+                          builderStatus === 'correct'
+                            ? 'bg-emerald-50 text-emerald-800'
+                            : 'bg-rose-50 text-rose-800'
+                        }`}
+                      >
+                        <span className="truncate">
+                          {builderStatus === 'correct'
+                            ? `Exact match: “${builderPuzzle.targetNative}” (+5 XP).`
+                            : 'Almost there—tap any placed word to adjust its order.'}
+                        </span>
+                        {builderStatus === 'correct' && (
+                          <button
+                            type="button"
+                            onClick={() => handleStepBuilder(1)}
+                            className="px-3 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            Next Phrase
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* MODE 3: INSTANT OFFLINE FLASH DRILL */}
+                {studioTab === 'flash' && activeFlashItem && (
+                  <div className="space-y-3 flex-1 flex flex-col justify-between">
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <span>Tap card to reveal meaning and word-by-word gloss.</span>
+                      <span className="font-mono text-[11px] tabular-nums shrink-0">
+                        {flashIdx + 1}/{flashDeck.length} · {flashMasteredIds.length} mastered
+                      </span>
+                    </div>
+
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        playFeedbackTone('flip');
+                        setFlashFlipped((f) => !f);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          playFeedbackTone('flip');
+                          setFlashFlipped((f) => !f);
+                        }
+                      }}
+                      className={`flex-1 min-h-[168px] p-5 rounded-2xl transition-all cursor-pointer flex flex-col items-center justify-center text-center gap-2 select-none ${
+                        flashFlipped
+                          ? 'bg-gradient-to-br from-emerald-50/90 via-white to-sky-50/80 shadow-[0_8px_26px_rgba(15,23,42,0.06)]'
+                          : 'bg-[#F7F9FC] hover:bg-slate-100/80'
+                      }`}
+                    >
+                      <div
+                        className="font-display text-2xl sm:text-[26px] font-bold text-slate-950 text-balance"
+                        dir={course.rtl ? 'rtl' : 'ltr'}
+                      >
+                        {activeFlashItem.term}
+                      </div>
+                      <div className="text-xs font-mono text-slate-500">
+                        /{activeFlashItem.phonetic}/
+                      </div>
+
+                      {flashFlipped ? (
+                        <div className="mt-1 space-y-2 animate-xp-rise max-w-full">
+                          <div className="text-sm font-bold text-emerald-700">
+                            {activeFlashItem.translation}
+                          </div>
+                          {(activeFlashItem.wordBreakdown?.length ||
+                            activeFlashItem.exampleBreakdown?.length) && (
+                            <div className="flex flex-wrap items-center justify-center gap-1.5">
+                              {(
+                                activeFlashItem.wordBreakdown ??
+                                activeFlashItem.exampleBreakdown ??
+                                []
+                              )
+                                .slice(0, 5)
+                                .map((tok, i) => (
+                                  <span
+                                    key={`${tok.w}-${i}`}
+                                    className="px-2 py-0.5 rounded-lg bg-white text-[11px] text-slate-700 shadow-xs"
+                                  >
+                                    <strong>{tok.w}</strong> = {tok.m}
+                                  </span>
+                                ))}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="mt-1 text-[11px] font-medium text-slate-400">
+                          Tap anywhere on card to flip
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => playAudio(activeFlashItem.term, `flash-${activeFlashItem.id}`)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>Listen</span>
+                      </button>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleGradeFlash(false)}
+                          className="px-3.5 py-2 rounded-full bg-slate-100 hover:bg-amber-100 text-slate-700 hover:text-amber-900 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                          Again
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleGradeFlash(true)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Got It (+3 XP)</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* MODE 4: OFFLINE CHAPTER PHRASEBOOK */}
+                {studioTab === 'phrasebook' && (
+                  <div className="space-y-2.5 flex-1 flex flex-col">
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1 min-w-0">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="search"
+                          value={phraseQuery}
+                          onChange={(e) => setPhraseQuery(e.target.value)}
+                          placeholder={`Search Chapter ${nextLesson.unitNumber} offline (${currentChapterItems.length} phrases)…`}
+                          aria-label="Search current chapter phrases"
+                          className="w-full pl-8 pr-8 py-1.5 rounded-full bg-slate-100/90 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400/60"
+                        />
+                        {phraseQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setPhraseQuery('')}
+                            aria-label="Clear phrase search"
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-500 shrink-0">
+                        {filteredChapterPhrases.length} shown
+                      </span>
+                    </div>
+
+                    <div className="max-h-[228px] overflow-y-auto space-y-1.5 pr-1">
+                      {filteredChapterPhrases.map((item) => {
+                        const isPlaying = speakingKey === `pb-${item.id}`;
+                        const glossList = (item.wordBreakdown ?? item.exampleBreakdown ?? []).slice(
+                          0,
+                          4
+                        );
+                        return (
+                          <div
+                            key={item.id}
+                            className="px-3.5 py-2 rounded-2xl bg-[#F7F9FC] hover:bg-sky-50/70 transition-colors flex items-center justify-between gap-2.5"
+                          >
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex items-baseline gap-2 min-w-0">
+                                <span
+                                  className="text-xs font-bold text-slate-950 truncate"
+                                  dir={course.rtl ? 'rtl' : 'ltr'}
+                                >
+                                  {item.term}
+                                </span>
+                                <span className="text-[10px] font-mono text-slate-500 truncate">
+                                  /{item.phonetic}/
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-emerald-700 font-medium truncate">
+                                {item.translation}
+                              </div>
+                              {glossList.length > 0 && (
+                                <div className="text-[10px] text-slate-500 truncate">
+                                  {glossList.map((g) => `${g.w}=${g.m}`).join(' · ')}
+                                </div>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => playAudio(item.term, `pb-${item.id}`)}
+                              aria-label={`Listen to ${item.term}`}
+                              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                                isPlaying
+                                  ? 'bg-slate-900 text-white'
+                                  : 'bg-white hover:bg-sky-100 text-sky-700 shadow-xs'
+                              }`}
+                            >
+                              <Volume2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                      {filteredChapterPhrases.length === 0 && (
+                        <p className="text-xs text-slate-500 text-center py-6">
+                          No chapter phrases matched “{phraseQuery}”.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Row 3: Full-Width 4-Metric Editorial Ledger */}
+        <section className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full">
+          <div className="px-4 py-3 rounded-[22px] bg-white/90 backdrop-blur-md shadow-[0_8px_24px_rgba(15,23,42,0.04)]">
+            <div className="text-[11px] text-slate-500 font-medium">Active Chapter</div>
+            <div className="mt-0.5 flex items-baseline gap-2 font-mono tabular-nums">
+              <span className="font-display text-lg font-bold text-slate-950">
+                Ch {nextLesson.unitNumber}
+              </span>
+              <span className="text-[11px] font-semibold text-emerald-700">
+                of 36 · {nextLesson.level}
+              </span>
+            </div>
+          </div>
+
+          <div className="px-4 py-3 rounded-[22px] bg-white/90 backdrop-blur-md shadow-[0_8px_24px_rgba(15,23,42,0.04)]">
+            <div className="text-[11px] text-slate-500 font-medium">Memory Vault</div>
+            <div className="mt-0.5 flex items-baseline gap-2 font-mono tabular-nums">
+              <span className="font-display text-lg font-bold text-slate-950">
+                {retention.learnedCount}
+              </span>
+              <span className="text-[11px] text-slate-500">words saved</span>
+            </div>
+          </div>
+
+          <div className="px-4 py-3 rounded-[22px] bg-white/90 backdrop-blur-md shadow-[0_8px_24px_rgba(15,23,42,0.04)]">
+            <div className="text-[11px] text-slate-500 font-medium">Recall Strength</div>
+            <div className="mt-0.5 flex items-baseline gap-2 font-mono tabular-nums">
+              <span className="font-display text-lg font-bold text-sky-700">
+                {retention.retentionPct}%
+              </span>
+              <span className="text-[11px] text-slate-500">{retention.dueCount} due</span>
+            </div>
+          </div>
+
+          <div className="px-4 py-3 rounded-[22px] bg-white/90 backdrop-blur-md shadow-[0_8px_24px_rgba(15,23,42,0.04)]">
+            <div className="text-[11px] text-slate-500 font-medium">Total Progress</div>
+            <div className="mt-0.5 flex items-baseline gap-2 font-mono tabular-nums">
+              <span className="font-display text-lg font-bold text-amber-700">
+                {progress.totalXP} XP
+              </span>
+              <span className="text-[11px] text-slate-500">{progress.streakDays}d streak</span>
+            </div>
+          </div>
+        </section>
+
+        {/* Row 4: Interactive 6-Tier CEFR Mastery Horizon Strip */}
+        <section className="rounded-[24px] bg-white/90 backdrop-blur-md shadow-[0_8px_24px_rgba(15,23,42,0.04)] px-4 sm:px-5 py-3.5">
+          <button
+            type="button"
+            onClick={onStartRoadMap}
+            aria-label="Open Golden Thread Road Map to inspect all 6 CEFR levels"
+            className="w-full space-y-2.5 text-left cursor-pointer group"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-900">
+                CEFR A1–C2 Mastery Horizon · Golden Thread Road Map
+              </span>
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 group-hover:text-slate-950 transition-colors whitespace-nowrap shrink-0">
+                <span>Explore 216 Stops</span>
+                <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+              </span>
+            </div>
+
+            <div className="grid grid-cols-6 gap-2 sm:gap-3.5">
+              {CEFR_LEVELS.map((tier) => {
+                const tierLessons = lessons.filter((l) => l.level === tier.level);
+                const tierDone = tierLessons.filter((l) => completedSet.has(l.id)).length;
+                const pct = Math.round((tierDone / Math.max(1, tierLessons.length)) * 100);
+                const isCurrentTier = nextLesson.level === tier.level;
+                const tierColor = TIER_ACCENTS[tier.level] ?? theme.masteryStroke;
+
+                return (
+                  <div key={tier.level} className="space-y-1.5 min-w-0">
+                    <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-mono tabular-nums">
+                      <span
+                        className="font-bold"
+                        style={{color: isCurrentTier ? tierColor : '#64748B'}}
+                      >
+                        {tier.level}
+                      </span>
+                      <span className="text-slate-400 hidden sm:inline">
+                        {tierDone}/{tierLessons.length}
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-slate-200/80 overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-500"
+                        style={{
+                          width: `${Math.max(isCurrentTier && pct === 0 ? 16 : 0, pct)}%`,
+                          backgroundColor: tierColor,
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </button>
+        </section>
+      </div>
+    </div>
+  );
+};

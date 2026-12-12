@@ -1,0 +1,6 @@
+{
+  "name": "Monolingua",
+  "description": "Offline-first minimalist language learning studio with natural dialogues, native pronunciation audio, voice practice, interactive quizzes, flashcards, and CEFR A1-C2 courses.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": []
+}

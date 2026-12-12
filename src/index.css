@@ -1,0 +1,242 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Fraunces', Georgia, serif;
+    --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html,
+  body {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    overflow-x: hidden;
+    max-width: 100%;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Fluid liquid wave animations for the Dashboard Progress Circle */
+@keyframes waveSlideA {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes waveSlideB {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+/* Slow rising liquid shimmer bubbles inside the glass orb */
+@keyframes bubbleRise {
+  0% {
+    transform: translateY(20px) scale(0.75);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.55;
+  }
+  80% {
+    opacity: 0.35;
+  }
+  100% {
+    transform: translateY(-90px) scale(1.1);
+    opacity: 0;
+  }
+}
+
+
+@keyframes pulseRing {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45), 0 0 24px rgba(16, 185, 129, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 14px rgba(16, 185, 129, 0.05), 0 0 36px rgba(16, 185, 129, 0.55);
+  }
+}
+
+@keyframes glowBeacon {
+  0%, 100% {
+    transform: scale(0.95);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 0.95;
+  }
+}
+
+@keyframes dashFlow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+@keyframes goldenGlowPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.5), 0 0 26px rgba(245, 158, 11, 0.42);
+  }
+  50% {
+    box-shadow: 0 0 0 14px rgba(245, 158, 11, 0.04), 0 0 42px rgba(251, 191, 36, 0.7);
+  }
+}
+
+@keyframes goldenSweep {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(220%);
+    opacity: 0;
+  }
+}
+
+@keyframes milestoneHalo {
+  0%, 100% {
+    transform: scale(0.98);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 0.85;
+  }
+}
+
+@keyframes xpRise {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes floatOrbA {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -22px, 0) scale(1.06);
+  }
+}
+
+@keyframes floatOrbB {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-16px, 20px, 0) scale(0.96);
+  }
+}
+
+@keyframes audioRipple {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+}
+
+.animate-wave-a {
+  animation: waveSlideA 6.5s linear infinite;
+}
+
+.animate-wave-b {
+  animation: waveSlideB 10.5s linear infinite;
+}
+
+.animate-bubble-1 {
+  animation: bubbleRise 5.2s ease-in-out infinite;
+}
+
+.animate-bubble-2 {
+  animation: bubbleRise 6.8s ease-in-out 1.4s infinite;
+}
+
+.animate-bubble-3 {
+  animation: bubbleRise 4.6s ease-in-out 2.6s infinite;
+}
+
+
+.animate-pulse-ring {
+  animation: pulseRing 2.1s ease-in-out infinite;
+}
+
+.animate-golden-pulse {
+  animation: goldenGlowPulse 2.1s ease-in-out infinite;
+}
+
+.animate-golden-sweep {
+  animation: goldenSweep 1.6s ease-out 1;
+}
+
+.animate-glow-beacon {
+  animation: glowBeacon 2.2s ease-in-out infinite;
+}
+
+.animate-dash-flow {
+  animation: dashFlow 1.4s linear infinite;
+}
+
+.animate-milestone-halo {
+  animation: milestoneHalo 4.5s ease-in-out infinite;
+}
+
+.animate-xp-rise {
+  animation: xpRise 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-float-orb-a {
+  animation: floatOrbA 18s ease-in-out infinite;
+}
+
+.animate-float-orb-b {
+  animation: floatOrbB 22s ease-in-out infinite;
+}
+
+.animate-audio-ripple {
+  animation: audioRipple 1.4s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
