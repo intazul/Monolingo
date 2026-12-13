@@ -30,6 +30,7 @@ import {
   getTimeOfDayGreeting,
 } from '../data/courseThemes';
 import type {DeepLesson, DeepTeachItem} from '../data/deepLessons';
+import {TOTAL_CHAPTERS} from '../data/vocabTypes';
 import type {LanguageCourse, UserProgressState} from '../types/curriculum';
 import {
   evaluatePronunciation,
@@ -59,7 +60,7 @@ interface DashboardViewProps {
 }
 
 type StudioTab = 'next' | 'builder' | 'flash' | 'phrasebook';
-type LanguageFamily = 'all' | 'romance' | 'germanic' | 'asian' | 'more';
+type LanguageFamily = 'all' | 'pro' | 'romance' | 'germanic' | 'asian' | 'more';
 
 interface BuilderTile {
   id: string;
@@ -68,14 +69,16 @@ interface BuilderTile {
 }
 
 const LANGUAGE_FAMILIES: Record<Exclude<LanguageFamily, 'all'>, string[]> = {
+  pro: ['english'],
   romance: ['spanish', 'french', 'italian', 'portuguese'],
-  germanic: ['german', 'dutch', 'swedish'],
-  asian: ['japanese', 'mandarin', 'korean', 'hindi', 'vietnamese'],
-  more: ['arabic', 'russian', 'turkish', 'greek'],
+  germanic: ['german', 'dutch', 'swedish', 'norwegian'],
+  asian: ['japanese', 'mandarin', 'korean', 'hindi', 'vietnamese', 'indonesian'],
+  more: ['arabic', 'russian', 'turkish', 'greek', 'polish'],
 };
 
 const FAMILY_TABS: readonly {id: LanguageFamily; label: string}[] = [
   {id: 'all', label: 'All'},
+  {id: 'pro', label: 'English Pro'},
   {id: 'romance', label: 'Romance'},
   {id: 'germanic', label: 'Germanic'},
   {id: 'asian', label: 'Asian'},
@@ -504,7 +507,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </button>
               <span aria-hidden="true">·</span>
               <span className="font-mono text-[11px] tabular-nums text-slate-500">
-                {COURSES.length} Languages · 36 Chapters · {lessons.length} Stops
+                {COURSES.length} Languages · {TOTAL_CHAPTERS} Chapters · {lessons.length} Stops
               </span>
             </div>
           </div>
@@ -537,7 +540,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </section>
 
-        {/* Expandable 16-Language Family-Filtered Switcher Panel */}
+        {/* Expandable 20-Language Family-Filtered Switcher Panel */}
         {courseMenuOpen && (
           <section className="p-4 sm:p-5 rounded-[26px] bg-white/95 backdrop-blur-xl shadow-[0_24px_60px_rgba(15,23,42,0.10)] animate-xp-rise space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -565,7 +568,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     type="search"
                     value={courseSearch}
                     onChange={(e) => setCourseSearch(e.target.value)}
-                    placeholder="Filter 16 offline languages…"
+                    placeholder={`Filter ${COURSES.length} offline languages…`}
                     aria-label="Filter languages"
                     className="w-full pl-8 pr-7 py-1.5 rounded-full bg-slate-100/90 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/60"
                   />
@@ -708,7 +711,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {course.name} Mastery Dial
                 </span>
                 <span className="font-mono text-[11px] tabular-nums shrink-0">
-                  CEFR {nextLesson.level} · Ch {nextLesson.unitNumber}/36
+                  CEFR {nextLesson.level} · Ch {nextLesson.unitNumber}/{TOTAL_CHAPTERS}
                 </span>
               </div>
 
@@ -1452,7 +1455,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 Ch {nextLesson.unitNumber}
               </span>
               <span className="text-[11px] font-semibold text-emerald-700">
-                of 36 · {nextLesson.level}
+                of {TOTAL_CHAPTERS} · {nextLesson.level}
               </span>
             </div>
           </div>
@@ -1501,7 +1504,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 CEFR A1–C2 Mastery Horizon · Golden Thread Road Map
               </span>
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 group-hover:text-slate-950 transition-colors whitespace-nowrap shrink-0">
-                <span>Explore 216 Stops</span>
+                <span>Explore {lessons.length} Stops</span>
                 <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
               </span>
             </div>

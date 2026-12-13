@@ -8,6 +8,7 @@ import {RoadMapView} from './components/RoadMapView';
 import {SettingsDrawer} from './components/SettingsDrawer';
 import {COURSES, getCourseById} from './data/courses';
 import {buildDeepLessons, type DeepLesson} from './data/deepLessons';
+import {TOTAL_STOPS} from './data/vocabTypes';
 import type {LanguageCourse, UserProgressState} from './types/curriculum';
 import {
   downloadCoursePack,
@@ -59,7 +60,7 @@ export default function App() {
     [progress.activeCourseId]
   );
 
-  // 216 deep stops for the active course (CEFR A1 -> C2, 36 Chapters incl. 36 Revisions & 36 Checkpoints)
+  // 252 deep stops for the active course (CEFR A1 -> C2, 42 Chapters incl. 42 Revisions & 42 Checkpoints)
   const lessons = useMemo(() => buildDeepLessons(activeCourse), [activeCourse]);
 
   const activeLesson = useMemo(() => {
@@ -126,7 +127,7 @@ export default function App() {
       if (match) {
         const [, courseId, numStr] = match;
         const lessonNum = Number(numStr);
-        if (!Number.isNaN(lessonNum) && lessonNum >= 1 && lessonNum <= 216) {
+        if (!Number.isNaN(lessonNum) && lessonNum >= 1 && lessonNum <= TOTAL_STOPS) {
           setProgress((prev) =>
             prev.activeCourseId === courseId ? prev : {...prev, activeCourseId: courseId}
           );

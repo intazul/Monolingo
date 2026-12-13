@@ -152,6 +152,28 @@ export const COURSE_THEMES: Record<string, CourseVisualTheme> = {
       evening: {native: 'Buonasera!', english: 'Good evening'},
     },
   },
+  english: {
+    paletteName: 'Savile Navy & Burnished Gold',
+    meshStyle:
+      'radial-gradient(circle at 18% 20%, rgba(15,23,42,0.10), transparent 46%), radial-gradient(circle at 82% 22%, rgba(217,119,6,0.14), transparent 44%), radial-gradient(circle at 50% 86%, rgba(14,165,233,0.10), transparent 50%)',
+    orbOuterGlow: 'rgba(217, 119, 6, 0.22)',
+    dailyGradStart: '#D97706',
+    dailyGradEnd: '#0F172A',
+    memoryStroke: '#0284C7',
+    masteryStroke: '#059669',
+    waveFront: '#0F172A',
+    waveBack: '#334155',
+    fluidBodyStyle: 'linear-gradient(180deg, #1E293B 0%, #0F172A 60%, #020617 100%)',
+    primaryBtnClass:
+      'bg-gradient-to-r from-slate-900 via-slate-800 to-amber-700 hover:from-slate-950 hover:to-amber-800 text-white shadow-[0_10px_24px_rgba(15,23,42,0.24)]',
+    accentTextClass: 'text-amber-700',
+    softSurfaceClass: 'bg-amber-50/80',
+    greetings: {
+      morning: {native: 'Good morning — Executive Studio', english: 'Elevate your professional vocabulary'},
+      afternoon: {native: 'Good afternoon — Executive Studio', english: 'Sharpen your articulate command'},
+      evening: {native: 'Good evening — Executive Studio', english: 'Refine your boardroom fluency'},
+    },
+  },
 };
 
 const DEFAULT_THEME: CourseVisualTheme = COURSE_THEMES.italian;
@@ -219,6 +241,24 @@ const EXTRA_GREETINGS: Record<
     morning: {native: 'Chào buổi sáng!', english: 'Good morning'},
     afternoon: {native: 'Xin chào!', english: 'Hello'},
     evening: {native: 'Chào buổi tối!', english: 'Good evening'},
+  },
+  polish: {
+    base: 'japanese',
+    morning: {native: 'Dzień dobry!', english: 'Good morning'},
+    afternoon: {native: 'Miłego popołudnia!', english: 'Good afternoon'},
+    evening: {native: 'Dobry wieczór!', english: 'Good evening'},
+  },
+  indonesian: {
+    base: 'italian',
+    morning: {native: 'Selamat pagi!', english: 'Good morning'},
+    afternoon: {native: 'Selamat siang!', english: 'Good afternoon'},
+    evening: {native: 'Selamat malam!', english: 'Good evening'},
+  },
+  norwegian: {
+    base: 'spanish',
+    morning: {native: 'God morgen!', english: 'Good morning'},
+    afternoon: {native: 'God ettermiddag!', english: 'Good afternoon'},
+    evening: {native: 'God kveld!', english: 'Good evening'},
   },
 };
 

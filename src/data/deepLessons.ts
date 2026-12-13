@@ -7,7 +7,8 @@ import type {
 import {CHAPTER_BANKS} from './banks';
 import {CEFR_LEVELS} from './courses';
 import {
-  CHAPTER_TOPICS,
+  CHAPTERS_PER_LEVEL,
+  getChapterTopicsForCourse,
   parseWordGloss,
   type AnimeSceneKey,
   type VocabTuple,
@@ -31,10 +32,10 @@ export type LessonKind = 'lesson' | 'revision' | 'checkpoint' | 'capstone';
 
 export interface DeepLesson {
   id: string; // `${courseId}:L${lessonNumber}`
-  lessonNumber: number; // 1..216
+  lessonNumber: number; // 1..252
   lessonKind: LessonKind;
   level: CEFRLevel;
-  unitNumber: number; // 1..36
+  unitNumber: number; // 1..42
   unitTitle: string;
   title: string;
   focusSkill: string;
@@ -264,10 +265,11 @@ function buildConversationTurns(
 }
 
 export function buildDeepLessons(course: LanguageCourse): DeepLesson[] {
-  const bank = CHAPTER_BANKS[course.id] ?? CHAPTER_BANKS.spanish;
+  const bank = CHAPTER_BANKS[course.id] ?? CHAPTER_BANKS.english ?? CHAPTER_BANKS.spanish;
+  const topics = getChapterTopicsForCourse(course.id);
   const lessons: DeepLesson[] = [];
 
-  const chapterItemsList: DeepTeachItem[][] = CHAPTER_TOPICS.map((topic, chapterIdx) => {
+  const chapterItemsList: DeepTeachItem[][] = topics.map((topic, chapterIdx) => {
     const rawChapter = bank[chapterIdx] ?? bank[chapterIdx % bank.length] ?? [];
     return rawChapter.map((tuple, itemIdx) =>
       tupleToTeachItem(`${course.id}-c${topic.unitNumber}-w${itemIdx + 1}`, tuple)
@@ -278,7 +280,7 @@ export function buildDeepLessons(course: LanguageCourse): DeepLesson[] {
 
   let lessonNumber = 1;
 
-  CHAPTER_TOPICS.forEach((topic, chapterIdx) => {
+  topics.forEach((topic, chapterIdx) => {
     const chapterItems = chapterItemsList[chapterIdx] ?? [];
     const levelLabel =
       CEFR_LEVELS.find((l) => l.level === topic.level)?.label ?? topic.level;
@@ -356,8 +358,8 @@ export function buildDeepLessons(course: LanguageCourse): DeepLesson[] {
     });
     lessonNumber += 1;
 
-    // Stop 6: Chapter Checkpoint Gate (or CEFR Graduation Exam every 6 chapters)
-    const isCapstone = topic.unitNumber % 6 === 0;
+    // Stop 6: Chapter Checkpoint Gate (or CEFR Graduation Exam every 7 chapters)
+    const isCapstone = topic.unitNumber % CHAPTERS_PER_LEVEL === 0;
     const gateKind: LessonKind = isCapstone ? 'capstone' : 'checkpoint';
     const gateItems = [
       chapterItems[0],
@@ -382,7 +384,7 @@ export function buildDeepLessons(course: LanguageCourse): DeepLesson[] {
       animeScene: topic.scene,
       grammarTitle: topic.grammarTitle,
       grammarRule: isCapstone
-        ? `Prove your mastery of CEFR ${topic.level} across Chapters ${topic.unitNumber - 5}–${topic.unitNumber} to advance to a brand-new tier.`
+        ? `Prove your mastery of CEFR ${topic.level} across Chapters ${topic.unitNumber - (CHAPTERS_PER_LEVEL - 1)}–${topic.unitNumber} to advance to a brand-new tier.`
         : `Clear this Chapter ${topic.unitNumber} checkpoint to unlock Chapter ${topic.unitNumber + 1} with 16 brand-new words and expressions.`,
       teachItems: gateItems,
       dialogueTurns: revisionDialogue,

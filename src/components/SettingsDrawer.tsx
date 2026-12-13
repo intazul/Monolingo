@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import {COURSES} from '../data/courses';
+import {TOTAL_STOPS} from '../data/vocabTypes';
 import type {LanguageCourse, UserProgressState} from '../types/curriculum';
 import {sendLocalPushNotification} from '../utils/storage';
 import {PWAInstallButton} from './PWAInstallButton';
@@ -125,7 +126,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     }
     const sent = await sendLocalPushNotification(
       'Monolingua Daily Reminder',
-      `Keep your ${progress.streakDays}-day streak alive on your 216-stop path.`
+      `Keep your ${progress.streakDays}-day streak alive on your ${TOTAL_STOPS}-stop path.`
     );
     setNotifMessage(sent ? 'Test notification sent.' : 'Preview frame blocked OS popup.');
   };
@@ -197,14 +198,14 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   {downloadedIds.length === COURSES.length ? (
                     <>
                       <Check className="w-3.5 h-3.5 shrink-0" />
-                      <span>All 16 Languages Saved</span>
+                      <span>All {COURSES.length} Languages Saved</span>
                     </>
                   ) : savingAllPacks ? (
                     <span>Saving ({downloadProgress}%)…</span>
                   ) : (
                     <>
                       <Download className="w-3.5 h-3.5 shrink-0" />
-                      <span>Save All 16 Offline</span>
+                      <span>Save All {COURSES.length} Offline</span>
                     </>
                   )}
                 </button>
@@ -249,7 +250,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
                 <Globe className="w-4 h-4 text-sky-600 shrink-0" />
-                <span>Courses ({COURSES.length} · 216 Stops)</span>
+                <span>Courses ({COURSES.length} · {TOTAL_STOPS} Stops)</span>
               </div>
               <span className="text-[11px] font-mono text-slate-500">A1–C2</span>
             </div>
@@ -260,7 +261,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 type="search"
                 value={courseQuery}
                 onChange={(e) => setCourseQuery(e.target.value)}
-                placeholder="Search 16 offline languages…"
+                placeholder={`Search ${COURSES.length} offline languages…`}
                 aria-label="Search language courses"
                 className="w-full pl-8 pr-8 py-2 rounded-full bg-white shadow-[0_2px_10px_rgba(15,23,42,0.04)] text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/60"
               />
@@ -332,7 +333,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 <h3 className="text-xs sm:text-sm font-bold text-slate-900">Sequential Lesson Lock</h3>
                 <p className="text-[11px] text-slate-600 mt-0.5">
                   {freeExploreMode
-                    ? 'Free explore active—all 216 stops and checkpoints stay unlocked.'
+                    ? `Free explore active—all ${TOTAL_STOPS} stops and checkpoints stay unlocked.`
                     : 'Guided mode—future stops unlock as you master each lesson.'}
                 </p>
               </div>
@@ -383,7 +384,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                         {course.name}
                       </div>
                       <div className="text-[10px] font-mono tabular-nums text-slate-500">
-                        {(course.packSizeKB / 1024).toFixed(1)} MB · 216 stops
+                        {(course.packSizeKB / 1024).toFixed(1)} MB · {TOTAL_STOPS} stops
                       </div>
                     </div>
 
