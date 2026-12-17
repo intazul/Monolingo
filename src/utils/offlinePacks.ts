@@ -84,9 +84,13 @@ export async function downloadCoursePack(
       req.onerror = () => reject(req.error);
     });
   } catch {
-    const existing = await getAllDownloadedPacks();
-    const filtered = existing.filter((p) => p.courseId !== course.id);
-    localStorage.setItem('monolingua_offline_packs', JSON.stringify([...filtered, record]));
+    try {
+      const existing = await getAllDownloadedPacks();
+      const filtered = existing.filter((p) => p.courseId !== course.id);
+      localStorage.setItem('monolingua_offline_packs', JSON.stringify([...filtered, record]));
+    } catch {
+      // ignore storage quota or iframe security restrictions
+    }
   }
 
   onProgress?.(100);
@@ -121,9 +125,13 @@ export async function removeCoursePack(courseId: string): Promise<void> {
       req.onerror = () => reject(req.error);
     });
   } catch {
-    const existing = await getAllDownloadedPacks();
-    const filtered = existing.filter((p) => p.courseId !== courseId);
-    localStorage.setItem('monolingua_offline_packs', JSON.stringify(filtered));
+    try {
+      const existing = await getAllDownloadedPacks();
+      const filtered = existing.filter((p) => p.courseId !== courseId);
+      localStorage.setItem('monolingua_offline_packs', JSON.stringify(filtered));
+    } catch {
+      // ignore storage quota or iframe security restrictions
+    }
   }
 }
 

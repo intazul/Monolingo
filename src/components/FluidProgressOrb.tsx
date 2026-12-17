@@ -155,6 +155,15 @@ export const FluidProgressOrb: React.FC<FluidProgressOrbProps> = ({
           </defs>
 
           <circle cx={center} cy={center} r={90} fill="url(#dialInnerMist)" />
+          <circle
+            cx={center}
+            cy={center}
+            r={163}
+            fill="none"
+            stroke="#0F172A"
+            strokeOpacity={0.055}
+            strokeWidth={1}
+          />
 
           {/* Precision Chronometer Dial Ticks */}
           {dialTicks.map((t, i) => (
@@ -164,8 +173,8 @@ export const FluidProgressOrb: React.FC<FluidProgressOrbProps> = ({
               y1={t.y1}
               x2={t.x2}
               y2={t.y2}
-              stroke="#64748B"
-              strokeOpacity={t.isMajor ? 0.34 : 0.14}
+              stroke="#475569"
+              strokeOpacity={t.isMajor ? 0.38 : 0.16}
               strokeWidth={t.isMajor ? 1.5 : 1}
               strokeLinecap="round"
             />
@@ -178,7 +187,7 @@ export const FluidProgressOrb: React.FC<FluidProgressOrbProps> = ({
             r={r1}
             fill="none"
             stroke="#E2E8F0"
-            strokeOpacity={0.75}
+            strokeOpacity={0.85}
             strokeWidth={sw1}
           />
           <circle

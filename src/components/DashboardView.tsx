@@ -8,25 +8,25 @@ import {
   ChevronLeft,
   ChevronRight,
   Gauge,
-  HardDrive,
-  Headphones,
   Layers,
   Map as MapIcon,
   Mic,
   MicOff,
+  Pause,
   Play,
   Repeat,
   RotateCcw,
   Search,
   ShieldCheck,
   Sparkles,
+  Timer,
+  Trophy,
   Volume2,
   X,
 } from 'lucide-react';
 import {CEFR_LEVELS, COURSES} from '../data/courses';
 import {
   getCourseVisualTheme,
-  getTimeOfDayAtmosphere,
   getTimeOfDayGreeting,
 } from '../data/courseThemes';
 import type {DeepLesson, DeepTeachItem} from '../data/deepLessons';
@@ -40,6 +40,7 @@ import {
   startVoiceRecognition,
   type PronunciationEvaluation,
 } from '../utils/audioSpeech';
+import {DAILY_QUEST_DEFS, type DailyQuestState} from '../utils/dailyQuests';
 import {getCourseRetentionStats, type MemoryVaultEntry} from '../utils/srsMemory';
 import {getLast7Days} from '../utils/storage';
 import {FluidProgressOrb} from './FluidProgressOrb';
@@ -51,12 +52,15 @@ interface DashboardViewProps {
   progress: UserProgressState;
   memoryVault: Record<string, MemoryVaultEntry>;
   downloadedIds: string[];
+  dailyQuests: DailyQuestState;
   onStartRoadMap: () => void;
   onStartLessonDirect: (lesson: DeepLesson) => void;
   onOpenMemoryReview: () => void;
+  onOpenDictionary: () => void;
   onOpenSettings: () => void;
   onSelectCourse: (courseId: string) => void;
   onAwardXP: (xp: number) => void;
+  onClaimQuest: (questId: string, rewardXP: number) => void;
 }
 
 type StudioTab = 'next' | 'builder' | 'flash' | 'phrasebook';
@@ -72,7 +76,7 @@ const LANGUAGE_FAMILIES: Record<Exclude<LanguageFamily, 'all'>, string[]> = {
   pro: ['english'],
   romance: ['spanish', 'french', 'italian', 'portuguese'],
   germanic: ['german', 'dutch', 'swedish', 'norwegian'],
-  asian: ['japanese', 'mandarin', 'korean', 'hindi', 'vietnamese', 'indonesian'],
+  asian: ['bangla', 'japanese', 'mandarin', 'korean', 'hindi', 'vietnamese', 'indonesian'],
   more: ['arabic', 'russian', 'turkish', 'greek', 'polish'],
 };
 
@@ -172,12 +176,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   progress,
   memoryVault,
   downloadedIds,
+  dailyQuests,
   onStartRoadMap,
   onStartLessonDirect,
   onOpenMemoryReview,
-  onOpenSettings,
   onSelectCourse,
   onAwardXP,
+  onClaimQuest,
 }) => {
   const completedSet = useMemo(() => new Set(completedLessonIds), [completedLessonIds]);
   const completedCount = useMemo(
@@ -209,7 +214,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const theme = useMemo(() => getCourseVisualTheme(course.id), [course.id]);
   const greeting = useMemo(() => getTimeOfDayGreeting(theme), [theme]);
-  const atmosphere = useMemo(() => getTimeOfDayAtmosphere(), []);
 
   const streakDays7 = useMemo(
     () =>
@@ -250,6 +254,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [courseSearch, setCourseSearch] = useState('');
   const [slowAudio, setSlowAudio] = useState(false);
 
+  // Offline Focus Sprint Timer state
+  const [focusMinutes, setFocusMinutes] = useState(10);
+  const [focusSecondsLeft, setFocusSecondsLeft] = useState(10 * 60);
+  const [focusRunning, setFocusRunning] = useState(false);
+  const [focusFinished, setFocusFinished] = useState(false);
+
+  const focusRewardedRef = useRef(false);
+
+  useEffect(() => {
+    if (!focusRunning) return;
+    focusRewardedRef.current = false;
+    const id = window.setInterval(() => {
+      setFocusSecondsLeft((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(id);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [focusRunning]);
+
+  useEffect(() => {
+    if (focusRunning && focusSecondsLeft === 0) {
+      setFocusRunning(false);
+      setFocusFinished(true);
+      if (!focusRewardedRef.current) {
+        focusRewardedRef.current = true;
+        playFeedbackTone('success');
+        onAwardXP(10);
+      }
+    }
+  }, [focusRunning, focusSecondsLeft, onAwardXP]);
+
   // Studio tabs & speech state
   const [studioTab, setStudioTab] = useState<StudioTab>('next');
   const [selectedWordIdx, setSelectedWordIdx] = useState(0);
@@ -274,10 +313,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Phrasebook filter state
   const [phraseQuery, setPhraseQuery] = useState('');
 
-  // Quick 1-Min Audio Warm-Up Challenge State
-  const [warmUpOpen, setWarmUpOpen] = useState(false);
-  const [warmUpPicked, setWarmUpPicked] = useState<number | null>(null);
-
   useEffect(() => {
     setSelectedWordIdx(0);
     setBuilderIdx(0);
@@ -288,7 +323,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setPhraseQuery('');
     setSpokenEval(null);
     setSpokenError(null);
-    setWarmUpPicked(null);
   }, [course.id, nextLesson.id]);
 
   const activePreviewItem = previewItems[selectedWordIdx] ?? previewItems[0];
@@ -330,31 +364,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     );
   }, [currentChapterItems, phraseQuery]);
 
-  const warmUpChallenge = useMemo(() => {
-    const items = nextLesson.teachItems;
-    const target = items[items.length > 1 ? 1 : 0];
-    const distractors = lessons
-      .slice(Math.max(0, nextLesson.lessonNumber - 1), nextLesson.lessonNumber + 4)
-      .flatMap((l) => l.teachItems)
-      .map((it) => it.translation)
-      .filter((tr, i, arr) => tr !== target.translation && arr.indexOf(tr) === i)
-      .slice(0, 2);
-
-    while (distractors.length < 2) {
-      distractors.push(distractors.length === 0 ? 'Where is the exit?' : 'Two coffees, please');
-    }
-
-    const opts = [target.translation, ...distractors];
-    const shift = nextLesson.lessonNumber % opts.length;
-    const rotated = opts.map((_, i) => opts[(i - shift + opts.length) % opts.length]);
-
-    return {
-      target,
-      options: rotated,
-      correctIdx: rotated.indexOf(target.translation),
-    };
-  }, [lessons, nextLesson]);
-
   const playAudio = (text: string, key: string) => {
     speakPhrase(text, {
       lang: course.speechLang,
@@ -383,28 +392,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       onError: (msg) => setSpokenError(msg),
       onEnd: () => setListening(false),
     });
-  };
-
-  const handleOpenWarmUp = () => {
-    setWarmUpPicked(null);
-    setWarmUpOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        playAudio(warmUpChallenge.target.term, 'warmup');
-      }
-      return next;
-    });
-  };
-
-  const handlePickWarmUp = (idx: number) => {
-    if (warmUpPicked !== null) return;
-    setWarmUpPicked(idx);
-    if (idx === warmUpChallenge.correctIdx) {
-      playFeedbackTone('success');
-      onAwardXP(5);
-    } else {
-      playFeedbackTone('retry');
-    }
   };
 
   const handleSelectBuilderTile = (tileId: string) => {
@@ -468,28 +455,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="relative min-h-[calc(100dvh-3.75rem)] w-full overflow-x-hidden flex flex-col justify-between">
-      {/* Serene Course-Reactive Atmospheric Canvas */}
-      <div
-        className="pointer-events-none fixed inset-0 -z-0 transition-all duration-700"
-        style={{backgroundImage: `${theme.meshStyle}, ${atmosphere.tintMesh}`}}
-        aria-hidden="true"
-      />
-
       {/* Main Architectural Stage */}
       <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-3 sm:py-4 flex-1 flex flex-col justify-center gap-4 sm:gap-5">
-        {/* Row 1: Editorial Greeting + Language Switcher + Quick Actions */}
-        <section className="flex flex-col md:flex-row md:items-end justify-between gap-3">
-          <div className="min-w-0 space-y-1">
+        {/* Row 1: Pure Editorial Hero Greeting */}
+        <section className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-1">
+          <div className="min-w-0 space-y-1.5">
             <h1
-              className="font-display text-2xl sm:text-[32px] font-bold tracking-tight text-slate-950 text-balance leading-tight"
+              className="font-display text-[26px] sm:text-[36px] font-bold tracking-tight text-slate-950 text-balance leading-[1.12]"
               dir={course.rtl ? 'rtl' : 'ltr'}
             >
               {greeting.native}
             </h1>
 
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 font-medium">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-[13px] text-slate-600 font-medium">
               <span>{greeting.english}</span>
-              <span aria-hidden="true">·</span>
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
               <button
                 type="button"
                 onClick={() => setCourseMenuOpen((o) => !o)}
@@ -505,44 +487,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   }`}
                 />
               </button>
-              <span aria-hidden="true">·</span>
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
               <span className="font-mono text-[11px] tabular-nums text-slate-500">
                 {COURSES.length} Languages · {TOTAL_CHAPTERS} Chapters · {lessons.length} Stops
               </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleOpenWarmUp}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                warmUpOpen
-                  ? 'bg-slate-900 text-white shadow-sm'
-                  : 'bg-white/95 hover:bg-white text-slate-800 shadow-[0_4px_16px_rgba(15,23,42,0.06)]'
-              }`}
-            >
-              <Headphones className="w-3.5 h-3.5 shrink-0" />
-              <span>1-Min Warm-Up</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/95 hover:bg-white text-slate-700 shadow-[0_4px_16px_rgba(15,23,42,0.06)] text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0"
-              title="Manage offline language vault and local backups"
-            >
-              <HardDrive className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              <span className="font-mono tabular-nums">
-                {downloadedIds.length}/{COURSES.length} Offline
+          <div className="hidden md:flex flex-col items-end gap-1.5 shrink-0 pb-0.5">
+            <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-slate-600">
+              <span className="font-semibold text-slate-900">
+                CEFR {nextLesson.level} · Ch {nextLesson.unitNumber}/{TOTAL_CHAPTERS}
               </span>
-            </button>
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
+              <span className={`font-bold ${theme.accentTextClass}`}>
+                {Math.round((completedCount / Math.max(1, lessons.length)) * 100)}% Overall
+              </span>
+            </div>
+            <div className="w-48 h-1 rounded-full bg-slate-900/[0.08] overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-700 ease-out"
+                style={{
+                  width: `${Math.max(4, Math.round((completedCount / Math.max(1, lessons.length)) * 100))}%`,
+                  background: `linear-gradient(90deg, ${theme.dailyGradStart}, ${theme.masteryStroke})`,
+                }}
+              />
+            </div>
           </div>
         </section>
 
-        {/* Expandable 20-Language Family-Filtered Switcher Panel */}
+        {/* Expandable Language Family-Filtered Switcher Panel */}
         {courseMenuOpen && (
-          <section className="p-4 sm:p-5 rounded-[26px] bg-white/95 backdrop-blur-xl shadow-[0_24px_60px_rgba(15,23,42,0.10)] animate-xp-rise space-y-3">
+          <section className="p-4 sm:p-5 rounded-[28px] bg-white/95 backdrop-blur-2xl ring-1 ring-slate-900/[0.06] shadow-[0_24px_64px_-12px_rgba(15,23,42,0.12)] animate-panel-reveal space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex items-center gap-1 p-1 rounded-full bg-slate-100/90 overflow-x-auto max-w-full">
                 {FAMILY_TABS.map((tab) => (
@@ -636,81 +616,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </section>
         )}
 
-        {/* Expandable 1-Minute Quick Audio Warm-Up Strip */}
-        {warmUpOpen && (
-          <section className="p-4 rounded-[24px] bg-slate-900 text-white shadow-[0_18px_46px_rgba(15,23,42,0.18)] animate-xp-rise">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-2 text-[11px] font-mono text-emerald-300">
-                  <span>Quick Ear Check</span>
-                  <span aria-hidden="true">·</span>
-                  <span>+5 XP</span>
-                </div>
-                <div className="text-sm font-bold text-white truncate">
-                  What does “{warmUpChallenge.target.term}” mean?
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => playAudio(warmUpChallenge.target.term, 'warmup')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
-                >
-                  <Volume2 className="w-3.5 h-3.5" />
-                  <span>Replay Audio</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setWarmUpOpen(false)}
-                  aria-label="Close warm-up"
-                  className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {warmUpChallenge.options.map((opt, idx) => {
-                const picked = warmUpPicked !== null;
-                const isRight = idx === warmUpChallenge.correctIdx;
-                const isChoice = idx === warmUpPicked;
-                return (
-                  <button
-                    key={opt}
-                    type="button"
-                    disabled={picked}
-                    onClick={() => handlePickWarmUp(idx)}
-                    className={`px-3.5 py-2 rounded-xl text-left text-xs font-semibold transition-all cursor-pointer truncate ${
-                      picked
-                        ? isRight
-                          ? 'bg-emerald-500 text-white'
-                          : isChoice
-                          ? 'bg-rose-500/80 text-white'
-                          : 'bg-white/10 text-slate-400'
-                        : 'bg-white/10 hover:bg-white/20 text-white'
-                    }`}
-                  >
-                    {opt}
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
         {/* Row 2: Main 12-Column Atelier Split (Mastery Dial + Obsidian Practice Studio) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch w-full">
           {/* Left Column: Sculpted Porcelain Chronometer Mastery Dial */}
           <div className="lg:col-span-5 w-full min-w-0 flex flex-col">
-            <div className="flex-1 rounded-[30px] bg-white/95 backdrop-blur-xl shadow-[0_20px_54px_rgba(15,23,42,0.06)] p-5 sm:p-6 flex flex-col justify-between gap-4 overflow-hidden">
+            <div className="flex-1 rounded-[32px] bg-white/92 backdrop-blur-2xl ring-1 ring-slate-900/[0.05] shadow-[0_24px_64px_-16px_rgba(15,23,42,0.09)] p-5 sm:p-6 flex flex-col justify-between gap-4 overflow-hidden">
               {/* Subtle Editorial Card Kicker */}
               <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                <span className="font-semibold text-slate-800 truncate">
+                <span className="font-semibold text-slate-900 truncate">
                   {course.name} Mastery Dial
                 </span>
-                <span className="font-mono text-[11px] tabular-nums shrink-0">
+                <span className="font-mono text-[11px] tabular-nums shrink-0 text-slate-500">
                   CEFR {nextLesson.level} · Ch {nextLesson.unitNumber}/{TOTAL_CHAPTERS}
                 </span>
               </div>
@@ -736,9 +652,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onStartLessonDirect(nextLesson)}
-                    className={`flex-1 min-w-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full active:scale-[0.99] text-xs sm:text-[13px] font-semibold transition-all duration-200 min-h-[44px] cursor-pointer ${theme.primaryBtnClass}`}
+                    className={`group flex-1 min-w-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-[13px] font-semibold min-h-[44px] cursor-pointer ${theme.primaryBtnClass}`}
                   >
-                    <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                    <Play className="w-3.5 h-3.5 fill-current shrink-0 transition-transform duration-200 group-hover:scale-110" />
                     <span className="truncate">
                       {nextLesson.lessonKind === 'lesson'
                         ? `Start Stop ${nextLesson.lessonNumber} · ${nextLesson.title}`
@@ -753,9 +669,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     onClick={onStartRoadMap}
                     aria-label={`Open ${lessons.length}-stop Golden Thread road map`}
                     title="Open Golden Thread Road Map"
-                    className="w-[44px] h-[44px] rounded-full bg-slate-100 hover:bg-amber-100 text-slate-800 hover:text-amber-800 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                    className="group w-[44px] h-[44px] rounded-full bg-slate-100 hover:bg-amber-100 text-slate-800 hover:text-amber-800 flex items-center justify-center shrink-0 cursor-pointer"
                   >
-                    <MapIcon className="w-[18px] h-[18px]" />
+                    <MapIcon className="w-[18px] h-[18px] transition-transform duration-200 group-hover:scale-110" />
                   </button>
                 </div>
 
@@ -798,9 +714,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           {/* Right Column: Obsidian Spotlight + 4-Mode Interactive Offline Studio */}
           <div className="lg:col-span-7 w-full min-w-0 flex flex-col">
-            <div className="flex-1 rounded-[30px] bg-white/95 backdrop-blur-xl shadow-[0_20px_54px_rgba(15,23,42,0.06)] overflow-hidden max-w-full flex flex-col">
+            <div className="flex-1 rounded-[32px] bg-white/92 backdrop-blur-2xl ring-1 ring-slate-900/[0.05] shadow-[0_24px_64px_-16px_rgba(15,23,42,0.09)] overflow-hidden max-w-full flex flex-col">
               {/* Zone A: Signature Deep Obsidian Hero Banner */}
-              <div className="relative bg-gradient-to-br from-slate-950 via-[#0F1D32] to-[#13293D] text-white p-4 sm:p-5 overflow-hidden">
+              <div className="relative bg-gradient-to-br from-slate-950 via-[#0C1729] to-[#13293D] text-white p-4 sm:p-5 overflow-hidden ring-1 ring-inset ring-white/[0.08]">
                 <div
                   className="pointer-events-none absolute -top-12 -right-10 w-52 h-52 rounded-full blur-3xl opacity-35"
                   style={{background: theme.dailyGradStart}}
@@ -961,7 +877,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                 {/* MODE 1: LESSON PREVIEW + WORD-BY-WORD GLOSS */}
                 {studioTab === 'next' && (
-                  <div className="space-y-3 flex-1 flex flex-col justify-between">
+                  <div key="tab-next" className="space-y-3 flex-1 flex flex-col justify-between animate-panel-reveal">
                     <div className="grid grid-cols-2 gap-2">
                       {previewItems.map((item, idx) => {
                         const active = idx === selectedWordIdx;
@@ -1011,7 +927,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </div>
 
                     {activePreviewItem && (
-                      <div className="p-4 rounded-2xl bg-[#F7F9FC] space-y-2.5">
+                      <div
+                        key={activePreviewItem.id}
+                        className="p-4 rounded-2xl bg-[#F7F9FC] space-y-2.5 animate-panel-reveal"
+                      >
                         <div className="flex items-baseline justify-between gap-2">
                           <div
                             className="font-display text-lg font-bold text-slate-950 truncate"
@@ -1084,7 +1003,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                 {/* MODE 2: INTERACTIVE WORD BUILDER */}
                 {studioTab === 'builder' && builderPuzzle && activeBuilderItem && (
-                  <div className="space-y-3 flex-1 flex flex-col justify-between">
+                  <div key="tab-builder" className="space-y-3 flex-1 flex flex-col justify-between animate-panel-reveal">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs text-slate-600 font-medium">
                         Arrange words in native order to earn +5 XP offline.
@@ -1253,7 +1172,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                 {/* MODE 3: INSTANT OFFLINE FLASH DRILL */}
                 {studioTab === 'flash' && activeFlashItem && (
-                  <div className="space-y-3 flex-1 flex flex-col justify-between">
+                  <div key="tab-flash" className="space-y-3 flex-1 flex flex-col justify-between animate-panel-reveal">
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
                       <span>Tap card to reveal meaning and word-by-word gloss.</span>
                       <span className="font-mono text-[11px] tabular-nums shrink-0">
@@ -1262,6 +1181,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </div>
 
                     <div
+                      key={`${activeFlashItem.id}-${flashFlipped ? 'back' : 'front'}`}
                       role="button"
                       tabIndex={0}
                       onClick={() => {
@@ -1275,7 +1195,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           setFlashFlipped((f) => !f);
                         }
                       }}
-                      className={`flex-1 min-h-[168px] p-5 rounded-2xl transition-all cursor-pointer flex flex-col items-center justify-center text-center gap-2 select-none ${
+                      className={`flex-1 min-h-[168px] p-5 rounded-2xl cursor-pointer flex flex-col items-center justify-center text-center gap-2 select-none animate-card-flip ${
                         flashFlipped
                           ? 'bg-gradient-to-br from-emerald-50/90 via-white to-sky-50/80 shadow-[0_8px_26px_rgba(15,23,42,0.06)]'
                           : 'bg-[#F7F9FC] hover:bg-slate-100/80'
@@ -1356,7 +1276,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                 {/* MODE 4: OFFLINE CHAPTER PHRASEBOOK */}
                 {studioTab === 'phrasebook' && (
-                  <div className="space-y-2.5 flex-1 flex flex-col">
+                  <div key="tab-phrasebook" className="space-y-2.5 flex-1 flex flex-col animate-panel-reveal">
                     <div className="flex items-center gap-2">
                       <div className="relative flex-1 min-w-0">
                         <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1447,52 +1367,275 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* Row 3: Full-Width 4-Metric Editorial Ledger */}
-        <section className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full">
-          <div className="px-4 py-3 rounded-[22px] bg-white/90 backdrop-blur-md shadow-[0_8px_24px_rgba(15,23,42,0.04)]">
-            <div className="text-[11px] text-slate-500 font-medium">Active Chapter</div>
-            <div className="mt-0.5 flex items-baseline gap-2 font-mono tabular-nums">
-              <span className="font-display text-lg font-bold text-slate-950">
-                Ch {nextLesson.unitNumber}
-              </span>
-              <span className="text-[11px] font-semibold text-emerald-700">
-                of {TOTAL_CHAPTERS} · {nextLesson.level}
-              </span>
+        <section className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 w-full">
+          <div className="px-4 py-3.5 rounded-[24px] bg-white/92 backdrop-blur-xl ring-1 ring-slate-900/[0.05] shadow-[0_10px_28px_-8px_rgba(15,23,42,0.06)] flex flex-col justify-between gap-2">
+            <div>
+              <div className="text-[11px] text-slate-500 font-medium">Active Chapter</div>
+              <div className="mt-0.5 flex items-baseline gap-2 font-mono tabular-nums">
+                <span className="font-display text-lg font-bold text-slate-950">
+                  Ch {nextLesson.unitNumber}
+                </span>
+                <span className="text-[11px] font-semibold text-emerald-700">
+                  of {TOTAL_CHAPTERS} · {nextLesson.level}
+                </span>
+              </div>
+            </div>
+            <div className="h-1 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+                style={{width: `${Math.max(4, Math.round((nextLesson.unitNumber / TOTAL_CHAPTERS) * 100))}%`}}
+              />
             </div>
           </div>
 
-          <div className="px-4 py-3 rounded-[22px] bg-white/90 backdrop-blur-md shadow-[0_8px_24px_rgba(15,23,42,0.04)]">
-            <div className="text-[11px] text-slate-500 font-medium">Memory Vault</div>
-            <div className="mt-0.5 flex items-baseline gap-2 font-mono tabular-nums">
-              <span className="font-display text-lg font-bold text-slate-950">
-                {retention.learnedCount}
-              </span>
-              <span className="text-[11px] text-slate-500">words saved</span>
+          <div className="px-4 py-3.5 rounded-[24px] bg-white/92 backdrop-blur-xl ring-1 ring-slate-900/[0.05] shadow-[0_10px_28px_-8px_rgba(15,23,42,0.06)] flex flex-col justify-between gap-2">
+            <div>
+              <div className="text-[11px] text-slate-500 font-medium">Memory Vault</div>
+              <div className="mt-0.5 flex items-baseline gap-2 font-mono tabular-nums">
+                <span className="font-display text-lg font-bold text-slate-950">
+                  {retention.learnedCount}
+                </span>
+                <span className="text-[11px] text-slate-500">words saved</span>
+              </div>
+            </div>
+            <div className="h-1 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-slate-800 transition-all duration-500"
+                style={{width: `${Math.min(100, Math.max(4, Math.round((retention.learnedCount / 768) * 100)))}%`}}
+              />
             </div>
           </div>
 
-          <div className="px-4 py-3 rounded-[22px] bg-white/90 backdrop-blur-md shadow-[0_8px_24px_rgba(15,23,42,0.04)]">
-            <div className="text-[11px] text-slate-500 font-medium">Recall Strength</div>
-            <div className="mt-0.5 flex items-baseline gap-2 font-mono tabular-nums">
-              <span className="font-display text-lg font-bold text-sky-700">
-                {retention.retentionPct}%
-              </span>
-              <span className="text-[11px] text-slate-500">{retention.dueCount} due</span>
+          <div className="px-4 py-3.5 rounded-[24px] bg-white/92 backdrop-blur-xl ring-1 ring-slate-900/[0.05] shadow-[0_10px_28px_-8px_rgba(15,23,42,0.06)] flex flex-col justify-between gap-2">
+            <div>
+              <div className="text-[11px] text-slate-500 font-medium">Recall Strength</div>
+              <div className="mt-0.5 flex items-baseline gap-2 font-mono tabular-nums">
+                <span className="font-display text-lg font-bold text-sky-700">
+                  {retention.retentionPct}%
+                </span>
+                <span className="text-[11px] text-slate-500">{retention.dueCount} due</span>
+              </div>
+            </div>
+            <div className="h-1 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-sky-500 transition-all duration-500"
+                style={{width: `${Math.max(4, retention.retentionPct)}%`}}
+              />
             </div>
           </div>
 
-          <div className="px-4 py-3 rounded-[22px] bg-white/90 backdrop-blur-md shadow-[0_8px_24px_rgba(15,23,42,0.04)]">
-            <div className="text-[11px] text-slate-500 font-medium">Total Progress</div>
-            <div className="mt-0.5 flex items-baseline gap-2 font-mono tabular-nums">
-              <span className="font-display text-lg font-bold text-amber-700">
-                {progress.totalXP} XP
+          <div className="px-4 py-3.5 rounded-[24px] bg-white/92 backdrop-blur-xl ring-1 ring-slate-900/[0.05] shadow-[0_10px_28px_-8px_rgba(15,23,42,0.06)] flex flex-col justify-between gap-2">
+            <div>
+              <div className="text-[11px] text-slate-500 font-medium">Total Progress</div>
+              <div className="mt-0.5 flex items-baseline gap-2 font-mono tabular-nums">
+                <span className="font-display text-lg font-bold text-amber-700">
+                  {progress.totalXP} XP
+                </span>
+                <span className="text-[11px] text-slate-500">{progress.streakDays}d streak</span>
+              </div>
+            </div>
+            <div className="h-1 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-amber-500 transition-all duration-500"
+                style={{width: `${Math.min(100, Math.max(6, Math.round((progress.todayXP / Math.max(1, progress.reminders.dailyGoalXP)) * 100)))}%`}}
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Row 3.5: Daily Mastery Quests + Offline Study Focus Timer */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 w-full">
+          {/* Daily Mastery Quests */}
+          <div className="lg:col-span-7 rounded-[26px] bg-white/92 backdrop-blur-2xl ring-1 ring-slate-900/[0.05] shadow-[0_14px_36px_-10px_rgba(15,23,42,0.07)] p-4 sm:p-5 flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Trophy className="w-4 h-4 text-amber-600 shrink-0" />
+                <span className="text-xs font-bold text-slate-900">Daily Mastery Quests</span>
+              </div>
+              <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                {dailyQuests.claimedIds.length}/{DAILY_QUEST_DEFS.length} claimed today
               </span>
-              <span className="text-[11px] text-slate-500">{progress.streakDays}d streak</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {DAILY_QUEST_DEFS.map((q) => {
+                const current = dailyQuests[q.metric];
+                const pct = Math.min(100, Math.round((current / q.target) * 100));
+                const ready = current >= q.target;
+                const claimed = dailyQuests.claimedIds.includes(q.id);
+
+                return (
+                  <div
+                    key={q.id}
+                    className={`rounded-2xl p-3 flex flex-col justify-between gap-2 transition-colors ring-1 ${
+                      claimed
+                        ? 'bg-emerald-50/80 ring-emerald-200/70'
+                        : ready
+                        ? 'bg-amber-50/90 ring-amber-200/70'
+                        : 'bg-[#F7F9FC] ring-slate-900/[0.04]'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[11px] font-bold text-slate-900 truncate">
+                          {q.title}
+                        </span>
+                        <span className="text-[10px] font-mono font-bold text-amber-700 shrink-0">
+                          +{q.rewardXP}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-500 mt-0.5 line-clamp-1">
+                        {q.subtitle}
+                      </p>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-500">
+                        <span>
+                          {Math.min(current, q.target)}/{q.target}
+                        </span>
+                        <span>{pct}%</span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-slate-200/80 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${
+                            claimed
+                              ? 'bg-emerald-500'
+                              : ready
+                              ? 'bg-amber-500'
+                              : 'bg-slate-900'
+                          }`}
+                          style={{width: `${pct}%`}}
+                        />
+                      </div>
+
+                      {claimed ? (
+                        <div className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 pt-0.5">
+                          <Check className="w-3 h-3" />
+                          <span>Claimed</span>
+                        </div>
+                      ) : ready ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playFeedbackTone('success');
+                            onClaimQuest(q.id, q.rewardXP);
+                          }}
+                          className="w-full py-1 rounded-lg bg-slate-900 hover:bg-emerald-600 text-white text-[10px] font-bold transition-colors cursor-pointer"
+                        >
+                          Claim +{q.rewardXP} XP
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Offline Study Focus Timer */}
+          <div className="lg:col-span-5 relative overflow-hidden rounded-[26px] bg-gradient-to-br from-slate-950 via-[#0E172A] to-slate-900 text-white ring-1 ring-white/[0.08] shadow-[0_20px_50px_-14px_rgba(15,23,42,0.34)] p-4 sm:p-5 flex flex-col justify-between gap-3">
+            <div
+              className="pointer-events-none absolute -top-12 -right-12 w-40 h-40 rounded-full blur-3xl opacity-25 bg-emerald-400"
+              aria-hidden="true"
+            />
+            <div className="relative z-10 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Timer className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span className="text-xs font-bold text-white">Offline Focus Sprint</span>
+              </div>
+              <div className="flex items-center gap-1">
+                {[5, 10, 15].map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => {
+                      setFocusRunning(false);
+                      setFocusMinutes(mins);
+                      setFocusSecondsLeft(mins * 60);
+                      setFocusFinished(false);
+                    }}
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      focusMinutes === mins
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                    }`}
+                  >
+                    {mins}m
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="font-display text-3xl sm:text-4xl font-bold tracking-tight tabular-nums text-white">
+                  {String(Math.floor(focusSecondsLeft / 60)).padStart(2, '0')}:
+                  {String(focusSecondsLeft % 60).padStart(2, '0')}
+                </div>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  {focusFinished
+                    ? 'Focus block complete (+10 XP awarded)'
+                    : focusRunning
+                    ? 'Deep immersion active · stay focused'
+                    : 'Complete a timed block for +10 bonus XP'}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFocusFinished(false);
+                    if (focusSecondsLeft === 0) {
+                      setFocusSecondsLeft(focusMinutes * 60);
+                    }
+                    setFocusRunning((r) => !r);
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {focusRunning ? (
+                    <>
+                      <Pause className="w-3.5 h-3.5" />
+                      <span>Pause</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>{focusSecondsLeft < focusMinutes * 60 && focusSecondsLeft > 0 ? 'Resume' : 'Start'}</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFocusRunning(false);
+                    setFocusSecondsLeft(focusMinutes * 60);
+                    setFocusFinished(false);
+                  }}
+                  aria-label="Reset focus timer"
+                  className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-emerald-400 transition-all duration-500"
+                style={{
+                  width: `${Math.round(
+                    ((focusMinutes * 60 - focusSecondsLeft) / Math.max(1, focusMinutes * 60)) * 100
+                  )}%`,
+                }}
+              />
             </div>
           </div>
         </section>
 
         {/* Row 4: Interactive 6-Tier CEFR Mastery Horizon Strip */}
-        <section className="rounded-[24px] bg-white/90 backdrop-blur-md shadow-[0_8px_24px_rgba(15,23,42,0.04)] px-4 sm:px-5 py-3.5">
+        <section className="rounded-[26px] bg-white/92 backdrop-blur-2xl ring-1 ring-slate-900/[0.05] shadow-[0_12px_32px_-8px_rgba(15,23,42,0.06)] hover:shadow-[0_18px_40px_-10px_rgba(15,23,42,0.10)] transition-all px-4 sm:px-5 py-4">
           <button
             type="button"
             onClick={onStartRoadMap}

@@ -174,6 +174,28 @@ export const COURSE_THEMES: Record<string, CourseVisualTheme> = {
       evening: {native: 'Good evening — Executive Studio', english: 'Refine your boardroom fluency'},
     },
   },
+  bangla: {
+    paletteName: 'Bengal Emerald & Terracotta Gold',
+    meshStyle:
+      'radial-gradient(circle at 16% 18%, rgba(5,150,105,0.16), transparent 46%), radial-gradient(circle at 84% 24%, rgba(225,29,72,0.12), transparent 44%), radial-gradient(circle at 50% 88%, rgba(245,158,11,0.13), transparent 50%)',
+    orbOuterGlow: 'rgba(5, 150, 105, 0.24)',
+    dailyGradStart: '#059669',
+    dailyGradEnd: '#E11D48',
+    memoryStroke: '#0284C7',
+    masteryStroke: '#10B981',
+    waveFront: '#047857',
+    waveBack: '#10B981',
+    fluidBodyStyle: 'linear-gradient(180deg, #10B981 0%, #047857 60%, #064E3B 100%)',
+    primaryBtnClass:
+      'bg-gradient-to-r from-emerald-700 via-teal-700 to-rose-600 hover:from-emerald-800 hover:to-rose-700 text-white shadow-[0_10px_24px_rgba(4,120,87,0.26)]',
+    accentTextClass: 'text-emerald-700',
+    softSurfaceClass: 'bg-emerald-50/80',
+    greetings: {
+      morning: {native: 'Shubho Shokal!', english: 'Good morning (Banglish)'},
+      afternoon: {native: 'Shubho Dupur!', english: 'Good afternoon (Banglish)'},
+      evening: {native: 'Shubho Shondhya!', english: 'Good evening (Banglish)'},
+    },
+  },
 };
 
 const DEFAULT_THEME: CourseVisualTheme = COURSE_THEMES.italian;

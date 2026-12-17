@@ -23,6 +23,25 @@
   .font-mono {
     font-family: var(--font-mono);
   }
+
+  /* Smooth tactile transitions & press feedback for every button across the app */
+  button:not(:disabled),
+  [role="button"] {
+    transition-property: color, background-color, border-color, box-shadow, opacity, filter, scale;
+    transition-duration: 210ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  button:not(:disabled):active,
+  [role="button"]:active {
+    scale: 0.965;
+  }
+
+  button:focus-visible,
+  [role="button"]:focus-visible {
+    outline: 2px solid rgba(14, 165, 233, 0.55);
+    outline-offset: 2px;
+  }
 }
 
 .tabular-nums {
@@ -134,7 +153,7 @@
 @keyframes xpRise {
   0% {
     opacity: 0;
-    transform: translateY(8px) scale(0.94);
+    transform: translateY(8px) scale(0.96);
   }
   100% {
     opacity: 1;
@@ -168,6 +187,139 @@
   100% {
     transform: scale(1.55);
     opacity: 0;
+  }
+}
+
+/* View, slide, panel, modal, drawer & card-flip transitions */
+@keyframes viewEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.993);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes slideForward {
+  0% {
+    opacity: 0;
+    transform: translate3d(26px, 0, 0) scale(0.988);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes slideBackward {
+  0% {
+    opacity: 0;
+    transform: translate3d(-26px, 0, 0) scale(0.988);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes panelReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.988);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes cardFlipReveal {
+  0% {
+    opacity: 0.35;
+    transform: perspective(900px) rotateX(10deg) scale(0.978);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(900px) rotateX(0deg) scale(1);
+  }
+}
+
+@keyframes backdropIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes backdropOut {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes drawerIn {
+  0% {
+    opacity: 0.6;
+    transform: translate3d(100%, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes drawerOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0.4;
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes modalIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes modalOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.965);
+  }
+}
+
+@keyframes popStar {
+  0% {
+    opacity: 0;
+    transform: scale(0.45) rotate(-14deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.16) rotate(4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
   }
 }
 
@@ -217,7 +369,7 @@
 }
 
 .animate-xp-rise {
-  animation: xpRise 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: xpRise 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-float-orb-a {
@@ -230,6 +382,54 @@
 
 .animate-audio-ripple {
   animation: audioRipple 1.4s ease-out infinite;
+}
+
+.animate-view-enter {
+  animation: viewEnter 300ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.animate-slide-forward {
+  animation: slideForward 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-slide-backward {
+  animation: slideBackward 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-panel-reveal {
+  animation: panelReveal 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-card-flip {
+  animation: cardFlipReveal 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-backdrop-in {
+  animation: backdropIn 220ms ease both;
+}
+
+.animate-backdrop-out {
+  animation: backdropOut 210ms ease both;
+}
+
+.animate-drawer-in {
+  animation: drawerIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-drawer-out {
+  animation: drawerOut 210ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.animate-modal-in {
+  animation: modalIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-modal-out {
+  animation: modalOut 200ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.animate-pop-star {
+  animation: popStar 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

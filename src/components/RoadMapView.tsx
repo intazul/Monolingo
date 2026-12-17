@@ -6,7 +6,6 @@ import {
   Brain,
   Check,
   ChevronDown,
-  ChevronUp,
   Compass,
   Flag,
   Lock,
@@ -161,6 +160,26 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
     const timer = window.setTimeout(() => onClearUnlockSweep(), 2400);
     return () => window.clearTimeout(timer);
   }, [justUnlockedLesson, onClearUnlockSweep]);
+
+  // Escape dismisses locked notice or returns smoothly to Dashboard
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        target.blur();
+        return;
+      }
+      e.preventDefault();
+      if (lockedNotice) {
+        setLockedNotice(null);
+      } else {
+        onBackToDashboard();
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [lockedNotice, onBackToDashboard]);
 
   // Memory Weak-Spot Pin index: lessonNumber -> count of weak/due items
   const memoryWeakSpotsByLesson = useMemo(() => {
@@ -366,9 +385,10 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
             <button
               type="button"
               onClick={onBackToDashboard}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/95 shadow-[0_4px_14px_rgba(120,86,20,0.07)] hover:bg-amber-50 text-xs font-semibold text-slate-700 transition-colors min-h-[36px] shrink-0 cursor-pointer"
+              title="Back to Dashboard (Esc)"
+              className="group inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/95 ring-1 ring-slate-900/[0.06] shadow-[0_6px_16px_rgba(120,86,20,0.06)] hover:bg-amber-50 text-xs font-semibold text-slate-700 min-h-[36px] shrink-0 cursor-pointer"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
+              <ArrowLeft className="w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-x-0.5" />
               <span>Dashboard</span>
             </button>
 
@@ -384,7 +404,7 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
               <button
                 type="button"
                 onClick={handleCollapseCompletedUnits}
-                className="px-3 py-1.5 rounded-full bg-white/90 hover:bg-white shadow-[0_4px_12px_rgba(15,23,42,0.05)] text-[11px] font-semibold text-slate-700 min-h-[36px] cursor-pointer"
+                className="px-3 py-1.5 rounded-full bg-white/95 hover:bg-white ring-1 ring-slate-900/[0.06] shadow-[0_4px_12px_rgba(15,23,42,0.05)] text-[11px] font-semibold text-slate-700 min-h-[36px] cursor-pointer"
               >
                 Fold Completed
               </button>
@@ -405,7 +425,7 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
         {/* Checkpoint & CEFR Trophy Showcase Strip */}
         <section
           aria-label="Checkpoint trophy showcase"
-          className="p-3.5 sm:p-4 rounded-3xl bg-white/90 backdrop-blur-md shadow-[0_10px_30px_rgba(120,86,20,0.07)] space-y-3"
+          className="p-3.5 sm:p-4 rounded-[28px] bg-white/92 backdrop-blur-xl ring-1 ring-slate-900/[0.05] shadow-[0_14px_38px_-10px_rgba(120,86,20,0.09)] space-y-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
@@ -484,7 +504,7 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search lessons, phrases, or grammar topics..."
               aria-label="Search road map lessons or phrases"
-              className="w-full pl-9 pr-9 py-2.5 rounded-full bg-white/95 shadow-[0_6px_20px_rgba(120,86,20,0.06)] text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400/60"
+              className="w-full pl-9 pr-9 py-2.5 rounded-full bg-white/95 ring-1 ring-slate-900/[0.06] shadow-[0_6px_20px_rgba(120,86,20,0.06)] text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400/60"
             />
             {searchQuery && (
               <button
@@ -498,7 +518,7 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-6 gap-1 shrink-0 bg-white/90 p-1 rounded-full shadow-[0_6px_18px_rgba(120,86,20,0.05)]">
+          <div className="grid grid-cols-6 gap-1 shrink-0 bg-white/92 backdrop-blur-xl p-1 rounded-full ring-1 ring-slate-900/[0.06] shadow-[0_6px_18px_rgba(120,86,20,0.05)]">
             {CEFR_LEVELS.map((tier) => (
               <button
                 key={tier.level}
@@ -520,7 +540,7 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
         {lockedNotice && (
           <div
             role="status"
-            className="p-4 rounded-2xl bg-amber-50/95 shadow-[0_8px_24px_rgba(217,119,6,0.14)] text-xs sm:text-sm text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            className="p-4 rounded-2xl bg-amber-50/95 shadow-[0_8px_24px_rgba(217,119,6,0.14)] text-xs sm:text-sm text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-panel-reveal"
           >
             <div className="flex items-start gap-2.5 min-w-0">
               <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -599,7 +619,7 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
                       [unit.unitNumber]: !prev[unit.unitNumber],
                     }))
                   }
-                  className={`w-full text-left p-4 sm:p-5 rounded-3xl ${scenery.unitGradient} shadow-[0_10px_30px_rgba(120,86,20,0.07)] flex items-center justify-between gap-4 cursor-pointer transition-transform hover:scale-[1.005]`}
+                  className={`w-full text-left p-4 sm:p-5 rounded-[28px] ${scenery.unitGradient} ring-1 ring-slate-900/[0.05] shadow-[0_14px_34px_-10px_rgba(120,86,20,0.08)] flex items-center justify-between gap-4 cursor-pointer transition-transform hover:scale-[1.005]`}
                 >
                   <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
                     {/* Unit Mini Circular Progress Ring */}
@@ -647,18 +667,18 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
 
                   <div className="flex items-center gap-3 shrink-0">
                     <span className="w-9 h-9 rounded-full bg-white/90 shadow-xs flex items-center justify-center text-slate-600">
-                      {isCollapsed ? (
-                        <ChevronDown className="w-4 h-4" />
-                      ) : (
-                        <ChevronUp className="w-4 h-4" />
-                      )}
+                      <ChevronDown
+                        className={`w-4 h-4 transition-transform duration-250 ${
+                          isCollapsed ? '' : 'rotate-180'
+                        }`}
+                      />
                     </span>
                   </div>
                 </button>
 
                 {/* Expanded Vertical Golden Thread Stops */}
                 {!isCollapsed && (
-                  <div className="mt-2 space-y-0">
+                  <div className="mt-2 space-y-0 animate-panel-reveal">
                     {unit.items.map((lesson, idx) => {
                       const isCompleted = completedSet.has(lesson.id);
                       const isCurrent = lesson.lessonNumber === unlockedLessonNumber;
@@ -698,18 +718,18 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
                               handleNodeClick(lesson, isLocked);
                             }
                           }}
-                          className={`w-full max-w-md text-left p-4 sm:p-5 rounded-3xl transition-all duration-200 relative cursor-pointer ${
+                          className={`w-full max-w-md text-left p-4 sm:p-5 rounded-[28px] transition-all duration-200 relative cursor-pointer ring-1 ${
                             isCurrent
-                              ? 'bg-white shadow-[0_18px_46px_rgba(245,158,11,0.22)] hover:scale-[1.01]'
+                              ? 'bg-white ring-amber-400/50 shadow-[0_20px_48px_-10px_rgba(245,158,11,0.22)] hover:scale-[1.01]'
                               : isLocked
                               ? isRevision
-                                ? 'bg-sky-50/75 shadow-[0_6px_22px_rgba(14,165,233,0.06)] hover:bg-white/95'
-                                : 'bg-white/75 shadow-[0_6px_22px_rgba(120,86,20,0.04)] hover:bg-white/95'
+                                ? 'bg-sky-50/75 ring-sky-200/50 shadow-[0_6px_22px_rgba(14,165,233,0.06)] hover:bg-white/95'
+                                : 'bg-white/80 ring-slate-900/[0.04] shadow-[0_6px_22px_rgba(120,86,20,0.04)] hover:bg-white/95'
                               : isExam
-                              ? 'bg-gradient-to-br from-amber-50/95 to-white shadow-[0_10px_28px_rgba(217,119,6,0.12)] hover:shadow-md'
+                              ? 'bg-gradient-to-br from-amber-50/95 to-white ring-amber-300/40 shadow-[0_12px_30px_rgba(217,119,6,0.12)] hover:shadow-md'
                               : isRevision
-                              ? 'bg-gradient-to-br from-sky-50/95 via-white to-indigo-50/70 shadow-[0_10px_28px_rgba(14,165,233,0.11)] hover:shadow-md'
-                              : 'bg-white shadow-[0_8px_26px_rgba(15,23,42,0.06)] hover:shadow-md'
+                              ? 'bg-gradient-to-br from-sky-50/95 via-white to-indigo-50/70 ring-sky-200/50 shadow-[0_12px_30px_rgba(14,165,233,0.11)] hover:shadow-md'
+                              : 'bg-white ring-slate-900/[0.05] shadow-[0_10px_28px_rgba(15,23,42,0.06)] hover:shadow-md'
                           }`}
                         >
                           {/* Glowing Wash on Active Stop */}

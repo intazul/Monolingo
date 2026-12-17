@@ -31,7 +31,7 @@ export type VocabTuple = readonly [
   note: string,
 ];
 
-export type ChapterBank = readonly VocabTuple[][]; // 42 chapters × 16 items each
+export type ChapterBank = readonly VocabTuple[][]; // 48 chapters × 16 items each
 
 export interface ChapterTopicMeta {
   unitNumber: number;
@@ -44,11 +44,11 @@ export interface ChapterTopicMeta {
   lessonFocus: readonly [string, string, string, string];
 }
 
-export const CHAPTERS_PER_LEVEL = 7;
-export const TOTAL_CHAPTERS = 42;
-export const TOTAL_STOPS = TOTAL_CHAPTERS * 6; // 252 stops per language
+export const CHAPTERS_PER_LEVEL = 8;
+export const TOTAL_CHAPTERS = 48;
+export const TOTAL_STOPS = TOTAL_CHAPTERS * 6; // 288 stops per language
 
-export const CHAPTER_TOPICS: readonly ChapterTopicMeta[] = [
+const BASE_42_CHAPTER_TOPICS: readonly ChapterTopicMeta[] = [
   // ======================== A1 (Chapters 1–7) ========================
   {
     unitNumber: 1,
@@ -482,11 +482,94 @@ export const CHAPTER_TOPICS: readonly ChapterTopicMeta[] = [
   },
 ];
 
+const EXTRA_8_STANDARD_TOPICS: readonly ChapterTopicMeta[] = [
+  {
+    unitNumber: 8,
+    level: 'A1',
+    unitTitle: 'Colors, Shapes & Simple Descriptions',
+    grammarTitle: 'Describing What You See Clearly',
+    grammarRule: 'Pair simple color and size words with everyday nouns to describe clothes, rooms, and objects naturally.',
+    scene: 'market',
+    lessonTitles: ['Core Colors Around You', 'Big, Small, Bright & Clean', 'Color & Object Pairs', 'Choosing the Right Item'],
+    lessonFocus: ['Color Words', 'Visual Adjectives', 'Descriptive Pairs', 'Shop Description'],
+  },
+  {
+    unitNumber: 16,
+    level: 'A2',
+    unitTitle: 'Home Chores, Repairs & Daily Comfort',
+    grammarTitle: 'Managing Your Living Space',
+    grammarRule: 'Combine household action verbs with room and tool nouns to explain simple fixes and daily upkeep.',
+    scene: 'city',
+    lessonTitles: ['Clean, Fix, Wash & Organize', 'Light, Key, Door & Heater', 'Home Upkeep Pairs', 'Calling for a Quick Repair'],
+    lessonFocus: ['Chore Verbs', 'Home Nouns', 'Practical Pairs', 'Repair Dialogue'],
+  },
+  {
+    unitNumber: 24,
+    level: 'B1',
+    unitTitle: 'Apps, Devices & Digital Problem-Solving',
+    grammarTitle: 'Troubleshooting Modern Tech Smoothly',
+    grammarRule: 'Describe software glitches, connectivity, and settings clearly using practical digital verbs and nouns.',
+    scene: 'study',
+    lessonTitles: ['Password, Update, Signal & Battery', 'Upload, Sync, Restart & Backup', 'Tech Support Pairs', 'Solving a Connection Issue'],
+    lessonFocus: ['Tech Essentials', 'Action Verbs', 'Digital Pairs', 'Support Chat'],
+  },
+  {
+    unitNumber: 32,
+    level: 'B2',
+    unitTitle: 'Career Growth, Mentorship & Feedback',
+    grammarTitle: 'Giving & Receiving Constructive Feedback',
+    grammarRule: 'Balance encouragement with specific next steps when discussing skills, promotions, and career goals.',
+    scene: 'executive',
+    lessonTitles: ['Mentor, Milestone, Strength & Portfolio', 'Coach, Evaluate, Improve & Delegate', 'Career Review Pairs', 'Performance Check-In'],
+    lessonFocus: ['Career Nouns', 'Growth Verbs', 'Feedback Pairs', 'Mentorship Talk'],
+  },
+  {
+    unitNumber: 40,
+    level: 'C1',
+    unitTitle: 'Ethics, Sustainability & Global Policy',
+    grammarTitle: 'Weighing Principles & Real-World Trade-Offs',
+    grammarRule: 'Frame complex policy debates with precision, distinguishing long-term stewardship from short-term gain.',
+    scene: 'executive',
+    lessonTitles: ['Integrity, Equity, Accountability & Stewardship', 'Regulate, Safeguard, Mitigate & Reform', 'Policy Discourse Pairs', 'Global Ethics Forum'],
+    lessonFocus: ['Ethics Lexicon', 'Policy Verbs', 'Civic Pairs', 'Panel Debate'],
+  },
+  {
+    unitNumber: 48,
+    level: 'C2',
+    unitTitle: 'Literature, Legacy & Timeless Eloquence',
+    grammarTitle: 'Crafting Words That Endure',
+    grammarRule: 'Weave metaphor, cadence, and historical resonance into memorable prose and closing remarks.',
+    scene: 'executive',
+    lessonTitles: ['Legacy, Resonance, Metaphor & Chronicle', 'Immortalize, Illuminate, Transcend & Distill', 'Timeless Prose Pairs', 'C2 Laureate Capstone'],
+    lessonFocus: ['Literary Lexicon', 'Eloquence Verbs', 'Classic Pairs', 'Mastery Finale'],
+  },
+];
+
+function interleaveTier8(
+  base42: readonly ChapterTopicMeta[],
+  extra6: readonly ChapterTopicMeta[]
+): readonly ChapterTopicMeta[] {
+  const merged: ChapterTopicMeta[] = [];
+  for (let tier = 0; tier < 6; tier++) {
+    const slice = base42.slice(tier * 7, tier * 7 + 7);
+    merged.push(...slice, extra6[tier]);
+  }
+  return merged.map((topic, idx) => ({
+    ...topic,
+    unitNumber: idx + 1,
+  }));
+}
+
+export const CHAPTER_TOPICS: readonly ChapterTopicMeta[] = interleaveTier8(
+  BASE_42_CHAPTER_TOPICS,
+  EXTRA_8_STANDARD_TOPICS
+);
+
 /**
- * Bespoke 42-chapter executive curriculum metadata for the flagship English (Pro) course.
+ * Bespoke 48-chapter executive curriculum metadata for the flagship English (Pro) course.
  * Every chapter elevates everyday speech into crisp, articulate, professional-grade English.
  */
-export const ENGLISH_PRO_TOPICS: readonly ChapterTopicMeta[] = [
+const BASE_42_ENGLISH_PRO_TOPICS: readonly ChapterTopicMeta[] = [
   // A1 Tier: Foundations of Polished Workplace English (Ch 1–7)
   {
     unitNumber: 1,
@@ -919,6 +1002,74 @@ export const ENGLISH_PRO_TOPICS: readonly ChapterTopicMeta[] = [
     lessonFocus: ['Boardroom Lexicon', 'Statesman Verbs', 'Legacy Pairs', 'Final Graduation Prep'],
   },
 ];
+
+const EXTRA_8_ENGLISH_PRO_TOPICS: readonly ChapterTopicMeta[] = [
+  {
+    unitNumber: 8,
+    level: 'A1',
+    unitTitle: 'Clarity, Tone & Crisp Descriptions',
+    grammarTitle: 'Replacing Vague Words With Precision',
+    grammarRule: 'Swap generic adjectives like nice or good for crisp workplace descriptors like concise, punctual, thorough, and cordial.',
+    scene: 'study',
+    lessonTitles: ['Concise, Thorough, Punctual & Cordial', 'Clarify, Confirm, Outline & Verify', 'Crisp Description Pairs', 'Delivering a Clean Update'],
+    lessonFocus: ['Precision Adjectives', 'Clarity Verbs', 'Professional Pairs', 'Status Dialogue'],
+  },
+  {
+    unitNumber: 16,
+    level: 'A2',
+    unitTitle: 'Scheduling, Follow-Ups & Action Items',
+    grammarTitle: 'Closing the Loop Professionally',
+    grammarRule: 'Pair ownership verbs with concrete timelines so every meeting ends with unambiguous accountability.',
+    scene: 'city',
+    lessonTitles: ['Agenda, Deliverable, Follow-Up & Cadence', 'Circulate, Recap, Escalate & Expedite', 'Action-Item Pairs', 'Post-Meeting Follow-Up'],
+    lessonFocus: ['Workflow Nouns', 'Coordination Verbs', 'Follow-Up Pairs', 'Loop Closure'],
+  },
+  {
+    unitNumber: 24,
+    level: 'B1',
+    unitTitle: 'Cross-Functional Collaboration & Alignment',
+    grammarTitle: 'Bridging Teams Without Friction',
+    grammarRule: 'Unite product, design, and operations vocabulary using dependencies, handoff, bottleneck, and cohesion.',
+    scene: 'study',
+    lessonTitles: ['Cohesion, Handoff, Dependency & Bottleneck', 'Synchronize, Unblock, Coordinate & Partner', 'Team Alignment Pairs', 'Cross-Team Planning Sync'],
+    lessonFocus: ['Alignment Nouns', 'Collaboration Verbs', 'Synergy Pairs', 'Sync Dialogue'],
+  },
+  {
+    unitNumber: 32,
+    level: 'B2',
+    unitTitle: 'Data Storytelling, Metrics & Root Cause',
+    grammarTitle: 'Turning Numbers Into Decisions',
+    grammarRule: 'Separate correlation from causation and highlight inflection points with crisp analytical phrasing.',
+    scene: 'executive',
+    lessonTitles: ['Baseline, Variance, Outlier & Attribution', 'Quantify, Correlate, Diagnose & Extrapolate', 'Analytics Narrative Pairs', 'Quarterly Metrics Review'],
+    lessonFocus: ['Metrics Lexicon', 'Analytical Verbs', 'Data Story Pairs', 'Board Metrics'],
+  },
+  {
+    unitNumber: 40,
+    level: 'C1',
+    unitTitle: 'Board Governance, Risk & Fiduciary Precision',
+    grammarTitle: 'Speaking the Language of Governance',
+    grammarRule: 'Command audit, compliance, and risk posture discussions using fiduciary, oversight, contingency, and solvency.',
+    scene: 'executive',
+    lessonTitles: ['Fiduciary, Oversight, Contingency & Compliance', 'Audit, Safeguard, Underwrite & Remediate', 'Governance Pairs', 'Audit Committee Briefing'],
+    lessonFocus: ['Governance Nouns', 'Risk Verbs', 'Fiduciary Pairs', 'Committee Dialogue'],
+  },
+  {
+    unitNumber: 48,
+    level: 'C2',
+    unitTitle: 'Statesmanship, Legacy & Timeless Oratory',
+    grammarTitle: 'Leaving an Enduring Institutional Mark',
+    grammarRule: 'Combine moral clarity, historical perspective, and rhetorical restraint to inspire multi-decade commitment.',
+    scene: 'executive',
+    lessonTitles: ['Stewardship, Ethos, Magnanimity & Posterity', 'Consecrate, Vanguard, Endow & Crystallize', 'Institutional Legacy Pairs', 'C2 Executive Commencement'],
+    lessonFocus: ['Statesman Lexicon', 'Legacy Verbs', 'Oratory Pairs', 'Mastery Finale'],
+  },
+];
+
+export const ENGLISH_PRO_TOPICS: readonly ChapterTopicMeta[] = interleaveTier8(
+  BASE_42_ENGLISH_PRO_TOPICS,
+  EXTRA_8_ENGLISH_PRO_TOPICS
+);
 
 export function getChapterTopicsForCourse(courseId: string): readonly ChapterTopicMeta[] {
   return courseId === 'english' ? ENGLISH_PRO_TOPICS : CHAPTER_TOPICS;

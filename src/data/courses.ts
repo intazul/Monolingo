@@ -6,10 +6,11 @@ import {COURSES_PART_4} from './coursesPart4';
 
 export const COURSES: LanguageCourse[] = [
   COURSES_PART_4[0], // Flagship English (Pro)
+  COURSES_PART_4[COURSES_PART_4.length - 1], // Bangla (Banglish)
   ...COURSES_PART_1,
   ...COURSES_PART_2,
   ...COURSES_PART_3,
-  ...COURSES_PART_4.slice(1),
+  ...COURSES_PART_4.slice(1, -1),
 ];
 
 export const CEFR_LEVELS: {

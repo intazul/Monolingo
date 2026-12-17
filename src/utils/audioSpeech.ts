@@ -1,6 +1,7 @@
 export interface SpeakOptions {
   lang: string;
   slow?: boolean;
+  rate?: number;
   onStart?: () => void;
   onEnd?: () => void;
 }
@@ -9,64 +10,87 @@ let sharedAudioCtx: AudioContext | null = null;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
-  const Ctx = window.AudioContext || (window as unknown as {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
-  if (!Ctx) return null;
-  if (!sharedAudioCtx) {
-    sharedAudioCtx = new Ctx();
+  try {
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
+    if (!Ctx) return null;
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new Ctx();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
+  } catch {
+    return null;
   }
-  if (sharedAudioCtx.state === 'suspended') {
-    sharedAudioCtx.resume().catch(() => {});
-  }
-  return sharedAudioCtx;
 }
 
-export function playFeedbackTone(kind: 'success' | 'retry' | 'flip'): void {
-  const ctx = getAudioContext();
-  if (!ctx) return;
+export function playFeedbackTone(kind: 'success' | 'retry' | 'flip' | 'complete'): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
 
-  const now = ctx.currentTime;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.connect(gain);
-  gain.connect(ctx.destination);
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
 
-  if (kind === 'success') {
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(523.25, now);
-    osc.frequency.exponentialRampToValueAtTime(659.25, now + 0.09);
-    gain.gain.setValueAtTime(0.06, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-    osc.start(now);
-    osc.stop(now + 0.23);
-  } else if (kind === 'retry') {
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(280, now);
-    osc.frequency.exponentialRampToValueAtTime(220, now + 0.12);
-    gain.gain.setValueAtTime(0.05, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-    osc.start(now);
-    osc.stop(now + 0.17);
-  } else {
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(380, now);
-    gain.gain.setValueAtTime(0.03, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
-    osc.start(now);
-    osc.stop(now + 0.08);
+    if (kind === 'complete') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(523.25, now);
+      osc.frequency.setValueAtTime(659.25, now + 0.08);
+      osc.frequency.setValueAtTime(783.99, now + 0.16);
+      gain.gain.setValueAtTime(0.07, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+      osc.start(now);
+      osc.stop(now + 0.37);
+    } else if (kind === 'success') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(523.25, now);
+      osc.frequency.exponentialRampToValueAtTime(659.25, now + 0.09);
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      osc.start(now);
+      osc.stop(now + 0.23);
+    } else if (kind === 'retry') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(280, now);
+      osc.frequency.exponentialRampToValueAtTime(220, now + 0.12);
+      gain.gain.setValueAtTime(0.05, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.start(now);
+      osc.stop(now + 0.17);
+    } else {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(380, now);
+      gain.gain.setValueAtTime(0.03, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    }
+  } catch {
+    // ignore WebAudio restrictions in headless/locked contexts
   }
 }
 
 export function getAvailableVoicesForLang(lang: string): SpeechSynthesisVoice[] {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
-  const voices = window.speechSynthesis.getVoices();
-  const prefix = lang.split('-')[0].toLowerCase();
-  const exact = voices.filter((v) => v.lang.toLowerCase() === lang.toLowerCase());
-  if (exact.length > 0) {
-    return [...exact].sort((a, b) => Number(b.localService) - Number(a.localService));
+  try {
+    const voices = window.speechSynthesis.getVoices() || [];
+    const prefix = lang.split('-')[0].toLowerCase();
+    const exact = voices.filter((v) => v.lang.toLowerCase() === lang.toLowerCase());
+    if (exact.length > 0) {
+      return [...exact].sort((a, b) => Number(b.localService) - Number(a.localService));
+    }
+    return voices
+      .filter((v) => v.lang.toLowerCase().startsWith(prefix))
+      .sort((a, b) => Number(b.localService) - Number(a.localService));
+  } catch {
+    return [];
   }
-  return voices
-    .filter((v) => v.lang.toLowerCase().startsWith(prefix))
-    .sort((a, b) => Number(b.localService) - Number(a.localService));
 }
 
 export function hasLocalOfflineVoice(lang: string): boolean {
@@ -86,7 +110,7 @@ export function speakPhrase(text: string, options: SpeakOptions): boolean {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = options.lang;
-    utterance.rate = options.slow ? 0.72 : 0.96;
+    utterance.rate = options.rate ?? (options.slow ? 0.72 : 0.96);
     utterance.pitch = 1.0;
 
     const matchingVoices = getAvailableVoicesForLang(options.lang);
@@ -112,8 +136,12 @@ export function speakPhrase(text: string, options: SpeakOptions): boolean {
 }
 
 export function stopSpeaking(): void {
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
+  try {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+  } catch {
+    // ignore speech synthesis cancellation errors
   }
 }
 
@@ -163,7 +191,14 @@ export function startVoiceRecognition(
     return () => {};
   }
 
-  const recognition = new Rec();
+  let recognition: SpeechRecognitionLike;
+  try {
+    recognition = new Rec();
+  } catch {
+    callbacks.onError('On-device voice recognition could not be initialized.');
+    callbacks.onEnd();
+    return () => {};
+  }
   recognition.lang = lang;
   recognition.interimResults = false;
   recognition.maxAlternatives = 1;

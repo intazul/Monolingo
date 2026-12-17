@@ -69,6 +69,22 @@ import { NORWEGIAN_3 } from './norwegian3';
 import { NORWEGIAN_4 } from './norwegian4';
 import { NORWEGIAN_5 } from './norwegian5';
 import { NORWEGIAN_6 } from './norwegian6';
+import { BANGLA_1 } from './bangla1';
+import { BANGLA_2 } from './bangla2';
+import { BANGLA_3 } from './bangla3';
+import { BANGLA_4 } from './bangla4';
+import { BANGLA_5 } from './bangla5';
+import { BANGLA_6 } from './bangla6';
+import { EXTRA_8_ENGLISH_SPANISH } from './extra8EnglishSpanish';
+import { EXTRA_8_FRENCH_ITALIAN } from './extra8FrenchItalian';
+import { EXTRA_8_PORTUGUESE_GERMAN } from './extra8PortugueseGerman';
+import { EXTRA_8_TURKISH_JAPANESE } from './extra8TurkishJapanese';
+import { EXTRA_8_MANDARIN_KOREAN } from './extra8MandarinKorean';
+import { EXTRA_8_ARABIC_RUSSIAN } from './extra8ArabicRussian';
+import { EXTRA_8_HINDI_DUTCH } from './extra8HindiDutch';
+import { EXTRA_8_GREEK_SWEDISH } from './extra8GreekSwedish';
+import { EXTRA_8_VIETNAMESE_POLISH } from './extra8VietnamesePolish';
+import { EXTRA_8_INDONESIAN_NORWEGIAN } from './extra8IndonesianNorwegian';
 
 /**
  * Interleave the 6 capstone chapters (Ch 6, 12, 18, 24, 30, 36)
@@ -116,82 +132,171 @@ function appendOnePerTier(base36: ChapterBank, extra6: ChapterBank): ChapterBank
   ];
 }
 
+/**
+ * Append Tier-8 chapter per CEFR level (Ch 8, 16, 24, 32, 40, 48)
+ * expanding every 42-chapter course cleanly to 48 chapters (288 stops).
+ */
+function appendTier8(base42: ChapterBank, extra6: ChapterBank): ChapterBank {
+  return [
+    ...base42.slice(0, 7),
+    extra6[0],
+    ...base42.slice(7, 14),
+    extra6[1],
+    ...base42.slice(14, 21),
+    extra6[2],
+    ...base42.slice(21, 28),
+    extra6[3],
+    ...base42.slice(28, 35),
+    extra6[4],
+    ...base42.slice(35, 42),
+    extra6[5],
+  ];
+}
+
 export const CHAPTER_BANKS: Record<string, ChapterBank> = {
-  english: [
-    ...ENGLISH_PRO_1,
-    ...ENGLISH_PRO_2,
-    ...ENGLISH_PRO_3,
-    ...ENGLISH_PRO_4,
-    ...ENGLISH_PRO_5,
-    ...ENGLISH_PRO_6,
+  english: appendTier8(
+    [
+      ...ENGLISH_PRO_1,
+      ...ENGLISH_PRO_2,
+      ...ENGLISH_PRO_3,
+      ...ENGLISH_PRO_4,
+      ...ENGLISH_PRO_5,
+      ...ENGLISH_PRO_6,
+    ],
+    EXTRA_8_ENGLISH_SPANISH.english
+  ),
+  bangla: [
+    ...BANGLA_1,
+    ...BANGLA_2,
+    ...BANGLA_3,
+    ...BANGLA_4,
+    ...BANGLA_5,
+    ...BANGLA_6,
   ],
-  spanish: appendOnePerTier(
-    mergeWithCapstones(SPANISH_A, SPANISH_B, EXTRA_6_SPANISH_FRENCH.spanish),
-    EXTRA_7_SPANISH_FRENCH.spanish
+  spanish: appendTier8(
+    appendOnePerTier(
+      mergeWithCapstones(SPANISH_A, SPANISH_B, EXTRA_6_SPANISH_FRENCH.spanish),
+      EXTRA_7_SPANISH_FRENCH.spanish
+    ),
+    EXTRA_8_ENGLISH_SPANISH.spanish
   ),
-  french: appendOnePerTier(
-    mergeWithCapstones(FRENCH_A, FRENCH_B, EXTRA_6_SPANISH_FRENCH.french),
-    EXTRA_7_SPANISH_FRENCH.french
+  french: appendTier8(
+    appendOnePerTier(
+      mergeWithCapstones(FRENCH_A, FRENCH_B, EXTRA_6_SPANISH_FRENCH.french),
+      EXTRA_7_SPANISH_FRENCH.french
+    ),
+    EXTRA_8_FRENCH_ITALIAN.french
   ),
-  italian: appendOnePerTier(
-    mergeWithCapstones(ITALIAN_A, ITALIAN_B, EXTRA_6_ITALIAN_PORTUGUESE.italian),
-    EXTRA_7_ITALIAN_PORTUGUESE.italian
+  italian: appendTier8(
+    appendOnePerTier(
+      mergeWithCapstones(ITALIAN_A, ITALIAN_B, EXTRA_6_ITALIAN_PORTUGUESE.italian),
+      EXTRA_7_ITALIAN_PORTUGUESE.italian
+    ),
+    EXTRA_8_FRENCH_ITALIAN.italian
   ),
-  portuguese: appendOnePerTier(
-    mergeWithCapstones(PORTUGUESE_A, PORTUGUESE_B, EXTRA_6_ITALIAN_PORTUGUESE.portuguese),
-    EXTRA_7_ITALIAN_PORTUGUESE.portuguese
+  portuguese: appendTier8(
+    appendOnePerTier(
+      mergeWithCapstones(PORTUGUESE_A, PORTUGUESE_B, EXTRA_6_ITALIAN_PORTUGUESE.portuguese),
+      EXTRA_7_ITALIAN_PORTUGUESE.portuguese
+    ),
+    EXTRA_8_PORTUGUESE_GERMAN.portuguese
   ),
-  german: appendOnePerTier(
-    mergeWithCapstones(GERMAN_A, GERMAN_B, EXTRA_6_GERMAN_TURKISH.german),
-    EXTRA_7_GERMAN_TURKISH.german
+  german: appendTier8(
+    appendOnePerTier(
+      mergeWithCapstones(GERMAN_A, GERMAN_B, EXTRA_6_GERMAN_TURKISH.german),
+      EXTRA_7_GERMAN_TURKISH.german
+    ),
+    EXTRA_8_PORTUGUESE_GERMAN.german
   ),
-  turkish: appendOnePerTier(
-    mergeWithCapstones(TURKISH_A, TURKISH_B, EXTRA_6_GERMAN_TURKISH.turkish),
-    EXTRA_7_GERMAN_TURKISH.turkish
+  turkish: appendTier8(
+    appendOnePerTier(
+      mergeWithCapstones(TURKISH_A, TURKISH_B, EXTRA_6_GERMAN_TURKISH.turkish),
+      EXTRA_7_GERMAN_TURKISH.turkish
+    ),
+    EXTRA_8_TURKISH_JAPANESE.turkish
   ),
-  japanese: appendOnePerTier(
-    mergeWithCapstones(JAPANESE_A, JAPANESE_B, EXTRA_6_JAPANESE_MANDARIN.japanese),
-    EXTRA_7_JAPANESE_MANDARIN.japanese
+  japanese: appendTier8(
+    appendOnePerTier(
+      mergeWithCapstones(JAPANESE_A, JAPANESE_B, EXTRA_6_JAPANESE_MANDARIN.japanese),
+      EXTRA_7_JAPANESE_MANDARIN.japanese
+    ),
+    EXTRA_8_TURKISH_JAPANESE.japanese
   ),
-  mandarin: appendOnePerTier(
-    mergeWithCapstones(MANDARIN_A, MANDARIN_B, EXTRA_6_JAPANESE_MANDARIN.mandarin),
-    EXTRA_7_JAPANESE_MANDARIN.mandarin
+  mandarin: appendTier8(
+    appendOnePerTier(
+      mergeWithCapstones(MANDARIN_A, MANDARIN_B, EXTRA_6_JAPANESE_MANDARIN.mandarin),
+      EXTRA_7_JAPANESE_MANDARIN.mandarin
+    ),
+    EXTRA_8_MANDARIN_KOREAN.mandarin
   ),
-  korean: appendOnePerTier(
-    mergeWithCapstones(KOREAN_A, KOREAN_B, EXTRA_6_KOREAN_ARABIC.korean),
-    EXTRA_7_KOREAN_ARABIC.korean
+  korean: appendTier8(
+    appendOnePerTier(
+      mergeWithCapstones(KOREAN_A, KOREAN_B, EXTRA_6_KOREAN_ARABIC.korean),
+      EXTRA_7_KOREAN_ARABIC.korean
+    ),
+    EXTRA_8_MANDARIN_KOREAN.korean
   ),
-  arabic: appendOnePerTier(
-    mergeWithCapstones(ARABIC_A, ARABIC_B, EXTRA_6_KOREAN_ARABIC.arabic),
-    EXTRA_7_KOREAN_ARABIC.arabic
+  arabic: appendTier8(
+    appendOnePerTier(
+      mergeWithCapstones(ARABIC_A, ARABIC_B, EXTRA_6_KOREAN_ARABIC.arabic),
+      EXTRA_7_KOREAN_ARABIC.arabic
+    ),
+    EXTRA_8_ARABIC_RUSSIAN.arabic
   ),
-  russian: appendOnePerTier(
-    mergeWithCapstones(RUSSIAN_A, RUSSIAN_B, EXTRA_6_RUSSIAN_HINDI.russian),
-    EXTRA_7_RUSSIAN_HINDI.russian
+  russian: appendTier8(
+    appendOnePerTier(
+      mergeWithCapstones(RUSSIAN_A, RUSSIAN_B, EXTRA_6_RUSSIAN_HINDI.russian),
+      EXTRA_7_RUSSIAN_HINDI.russian
+    ),
+    EXTRA_8_ARABIC_RUSSIAN.russian
   ),
-  hindi: appendOnePerTier(
-    mergeWithCapstones(HINDI_A, HINDI_B, EXTRA_6_RUSSIAN_HINDI.hindi),
-    EXTRA_7_RUSSIAN_HINDI.hindi
+  hindi: appendTier8(
+    appendOnePerTier(
+      mergeWithCapstones(HINDI_A, HINDI_B, EXTRA_6_RUSSIAN_HINDI.hindi),
+      EXTRA_7_RUSSIAN_HINDI.hindi
+    ),
+    EXTRA_8_HINDI_DUTCH.hindi
   ),
-  dutch: appendOnePerTier([...DUTCH_A, ...DUTCH_B], EXTRA_7_DUTCH_GREEK.dutch),
-  greek: appendOnePerTier([...GREEK_A, ...GREEK_B], EXTRA_7_DUTCH_GREEK.greek),
-  swedish: appendOnePerTier([...SWEDISH_A, ...SWEDISH_B], EXTRA_7_SWEDISH_VIETNAMESE.swedish),
-  vietnamese: appendOnePerTier([...VIETNAMESE_A, ...VIETNAMESE_B], EXTRA_7_SWEDISH_VIETNAMESE.vietnamese),
-  polish: [...POLISH_1, ...POLISH_2, ...POLISH_3, ...POLISH_4, ...POLISH_5, ...POLISH_6],
-  indonesian: [
-    ...INDONESIAN_1,
-    ...INDONESIAN_2,
-    ...INDONESIAN_3,
-    ...INDONESIAN_4,
-    ...INDONESIAN_5,
-    ...INDONESIAN_6,
-  ],
-  norwegian: [
-    ...NORWEGIAN_1,
-    ...NORWEGIAN_2,
-    ...NORWEGIAN_3,
-    ...NORWEGIAN_4,
-    ...NORWEGIAN_5,
-    ...NORWEGIAN_6,
-  ],
+  dutch: appendTier8(
+    appendOnePerTier([...DUTCH_A, ...DUTCH_B], EXTRA_7_DUTCH_GREEK.dutch),
+    EXTRA_8_HINDI_DUTCH.dutch
+  ),
+  greek: appendTier8(
+    appendOnePerTier([...GREEK_A, ...GREEK_B], EXTRA_7_DUTCH_GREEK.greek),
+    EXTRA_8_GREEK_SWEDISH.greek
+  ),
+  swedish: appendTier8(
+    appendOnePerTier([...SWEDISH_A, ...SWEDISH_B], EXTRA_7_SWEDISH_VIETNAMESE.swedish),
+    EXTRA_8_GREEK_SWEDISH.swedish
+  ),
+  vietnamese: appendTier8(
+    appendOnePerTier([...VIETNAMESE_A, ...VIETNAMESE_B], EXTRA_7_SWEDISH_VIETNAMESE.vietnamese),
+    EXTRA_8_VIETNAMESE_POLISH.vietnamese
+  ),
+  polish: appendTier8(
+    [...POLISH_1, ...POLISH_2, ...POLISH_3, ...POLISH_4, ...POLISH_5, ...POLISH_6],
+    EXTRA_8_VIETNAMESE_POLISH.polish
+  ),
+  indonesian: appendTier8(
+    [
+      ...INDONESIAN_1,
+      ...INDONESIAN_2,
+      ...INDONESIAN_3,
+      ...INDONESIAN_4,
+      ...INDONESIAN_5,
+      ...INDONESIAN_6,
+    ],
+    EXTRA_8_INDONESIAN_NORWEGIAN.indonesian
+  ),
+  norwegian: appendTier8(
+    [
+      ...NORWEGIAN_1,
+      ...NORWEGIAN_2,
+      ...NORWEGIAN_3,
+      ...NORWEGIAN_4,
+      ...NORWEGIAN_5,
+      ...NORWEGIAN_6,
+    ],
+    EXTRA_8_INDONESIAN_NORWEGIAN.norwegian
+  ),
 };
