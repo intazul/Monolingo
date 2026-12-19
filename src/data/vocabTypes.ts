@@ -31,7 +31,7 @@ export type VocabTuple = readonly [
   note: string,
 ];
 
-export type ChapterBank = readonly VocabTuple[][]; // 48 chapters × 16 items each
+export type ChapterBank = readonly VocabTuple[][]; // 60 chapters × 16 items each
 
 export interface ChapterTopicMeta {
   unitNumber: number;
@@ -44,9 +44,9 @@ export interface ChapterTopicMeta {
   lessonFocus: readonly [string, string, string, string];
 }
 
-export const CHAPTERS_PER_LEVEL = 8;
-export const TOTAL_CHAPTERS = 48;
-export const TOTAL_STOPS = TOTAL_CHAPTERS * 6; // 288 stops per language
+export const CHAPTERS_PER_LEVEL = 10;
+export const TOTAL_CHAPTERS = 60;
+export const TOTAL_STOPS = TOTAL_CHAPTERS * 6; // 360 stops per language
 
 const BASE_42_CHAPTER_TOPICS: readonly ChapterTopicMeta[] = [
   // ======================== A1 (Chapters 1–7) ========================
@@ -545,14 +545,149 @@ const EXTRA_8_STANDARD_TOPICS: readonly ChapterTopicMeta[] = [
   },
 ];
 
-function interleaveTier8(
+const EXTRA_9_10_STANDARD_TOPICS: readonly ChapterTopicMeta[] = [
+  // A1 Ch 9–10
+  {
+    unitNumber: 9,
+    level: 'A1',
+    unitTitle: 'Time, Clocks & Simple Plans',
+    grammarTitle: 'Saying When Things Happen Clearly',
+    grammarRule: 'Anchor every daily sentence with morning, afternoon, evening, today, or tomorrow in the natural slot for this language.',
+    scene: 'city',
+    lessonTitles: ['Morning, Noon, Evening & Night', 'Today, Tomorrow & Yesterday', 'Time & Routine Pairs', 'Making a Simple Time Plan'],
+    lessonFocus: ['Time Words', 'Day Markers', 'Schedule Pairs', 'Quick Plan Chat'],
+  },
+  {
+    unitNumber: 10,
+    level: 'A1',
+    unitTitle: 'Family, Friends & Warm Connections',
+    grammarTitle: 'Talking About the People Around You',
+    grammarRule: 'Match possessive words ("my", "your", "our") naturally with family nouns and polite introductions.',
+    scene: 'greetings',
+    lessonTitles: ['Parents, Siblings & Close Family', 'Friends, Guests & Neighbors', 'Family Description Pairs', 'Introducing Someone Warmly'],
+    lessonFocus: ['Family Nouns', 'Social Nouns', 'Possessive Pairs', 'Warm Intro'],
+  },
+  // A2 Ch 19–20
+  {
+    unitNumber: 19,
+    level: 'A2',
+    unitTitle: 'Health, Pharmacy & Feeling Well',
+    grammarTitle: 'Explaining Symptoms & Polite Needs',
+    grammarRule: 'Pair simple body/health nouns with calm request patterns to speak clearly at clinics and pharmacies.',
+    scene: 'city',
+    lessonTitles: ['Rest, Water, Doctor & Medicine', 'Tired, Better, Pain & Help', 'Wellness & Pharmacy Pairs', 'Visiting a Local Pharmacy'],
+    lessonFocus: ['Health Nouns', 'Symptom Words', 'Care Pairs', 'Pharmacy Chat'],
+  },
+  {
+    unitNumber: 20,
+    level: 'A2',
+    unitTitle: 'Airports, Hotels & Smooth Travel',
+    grammarTitle: 'Checking In & Asking for Gate Help',
+    grammarRule: 'Combine travel verbs with room, flight, and baggage terms to navigate unfamiliar cities confidently.',
+    scene: 'city',
+    lessonTitles: ['Passport, Ticket, Gate & Hotel', 'Check-In, Luggage, Map & Delay', 'Travel Logistics Pairs', 'Checking Into a Hotel'],
+    lessonFocus: ['Travel Nouns', 'Transit Verbs', 'Booking Pairs', 'Reception Desk'],
+  },
+  // B1 Ch 29–30
+  {
+    unitNumber: 29,
+    level: 'B1',
+    unitTitle: 'Stories, Memories & Past Events',
+    grammarTitle: 'Linking Past Actions With Flow',
+    grammarRule: 'Use time connectors (first, then, finally, suddenly) and past markers to tell natural stories aloud.',
+    scene: 'greetings',
+    lessonTitles: ['Memory, Moment, Story & Journey', 'Remember, Forget, Happen & Share', 'Narrative Flow Pairs', 'Sharing a Favorite Memory'],
+    lessonFocus: ['Story Nouns', 'Past Verbs', 'Timeline Pairs', 'Storytelling'],
+  },
+  {
+    unitNumber: 30,
+    level: 'B1',
+    unitTitle: 'Hobbies, Sports & Weekend Plans',
+    grammarTitle: 'Expressing Enjoyment & Invitations',
+    grammarRule: 'Blend preference phrases with action verbs to invite friends warmly and decline gracefully.',
+    scene: 'market',
+    lessonTitles: ['Music, Sport, Art & Reading', 'Enjoy, Practice, Join & Invite', 'Leisure & Plan Pairs', 'Planning a Weekend Outing'],
+    lessonFocus: ['Hobby Nouns', 'Action Verbs', 'Invite Pairs', 'Weekend Chat'],
+  },
+  // B2 Ch 39–40
+  {
+    unitNumber: 39,
+    level: 'B2',
+    unitTitle: 'Environment, Energy & Sustainability',
+    grammarTitle: 'Framing Cause, Impact & Responsibility',
+    grammarRule: 'Connect practical daily habits to broader ecological effects using cause-and-effect connectors.',
+    scene: 'study',
+    lessonTitles: ['Climate, Energy, Waste & Nature', 'Protect, Reduce, Recycle & Renew', 'Sustainability Pairs', 'Discussing Green Choices'],
+    lessonFocus: ['Climate Nouns', 'Impact Verbs', 'Eco Pairs', 'Policy Talk'],
+  },
+  {
+    unitNumber: 40,
+    level: 'B2',
+    unitTitle: 'Media, News & Critical Perspective',
+    grammarTitle: 'Reporting Claims & Weighing Evidence',
+    grammarRule: 'Distinguish verified facts from opinion using clear reporting clauses and neutral tone.',
+    scene: 'study',
+    lessonTitles: ['Source, Headline, Report & Context', 'Verify, Question, Compare & Interpret', 'Critical Media Pairs', 'Reviewing a News Story'],
+    lessonFocus: ['Media Nouns', 'Analysis Verbs', 'Source Pairs', 'Balanced Review'],
+  },
+  // C1 Ch 49–50
+  {
+    unitNumber: 49,
+    level: 'C1',
+    unitTitle: 'Law, Agreements & Formal Rights',
+    grammarTitle: 'Drafting Clear Obligations & Conditions',
+    grammarRule: 'Use conditional structures and formal connectors to specify duties, exceptions, and mutual consent.',
+    scene: 'executive',
+    lessonTitles: ['Clause, Consent, Duty & Agreement', 'Negotiate, Sign, Honor & Amend', 'Legal Precision Pairs', 'Reviewing a Formal Agreement'],
+    lessonFocus: ['Contract Nouns', 'Agreement Verbs', 'Formal Pairs', 'Legal Briefing'],
+  },
+  {
+    unitNumber: 50,
+    level: 'C1',
+    unitTitle: 'Science, Research & Analytical Inquiry',
+    grammarTitle: 'Structuring Hypotheses & Conclusions',
+    grammarRule: 'Link observation, hypothesis, test, and qualified conclusion with disciplined academic register.',
+    scene: 'study',
+    lessonTitles: ['Evidence, Method, Theory & Result', 'Measure, Test, Observe & Conclude', 'Research Discourse Pairs', 'Presenting Study Findings'],
+    lessonFocus: ['Science Nouns', 'Inquiry Verbs', 'Logic Pairs', 'Research Talk'],
+  },
+  // C2 Ch 59–60
+  {
+    unitNumber: 59,
+    level: 'C2',
+    unitTitle: 'Philosophy, Values & Cultural Nuance',
+    grammarTitle: 'Articulating Abstract Thought With Poise',
+    grammarRule: 'Balance concession, metaphor, and precise register when discussing identity, ethics, and wisdom.',
+    scene: 'study',
+    lessonTitles: ['Wisdom, Principle, Harmony & Freedom', 'Reflect, Question, Reconcile & Cherish', 'Cultural Nuance Pairs', 'Evening Salon Dialogue'],
+    lessonFocus: ['Value Nouns', 'Reflection Verbs', 'Nuance Pairs', 'Cultural Essay'],
+  },
+  {
+    unitNumber: 60,
+    level: 'C2',
+    unitTitle: 'Global Diplomacy & Grand Fluency Capstone',
+    grammarTitle: 'Uniting Every Grammar Pillar Naturally',
+    grammarRule: 'Synthesize politeness tiers, tense/aspect precision, conditionals, and idiomatic cadence seamlessly.',
+    scene: 'executive',
+    lessonTitles: ['Peace, Dialogue, Accord & Respect', 'Bridge, Inspire, Unite & Endure', 'Statesman Mastery Pairs', 'Grand C2 Fluency Finale'],
+    lessonFocus: ['Diplomacy Nouns', 'Oratory Verbs', 'Grand Pairs', 'Final Capstone'],
+  },
+];
+
+function interleaveTier10(
   base42: readonly ChapterTopicMeta[],
-  extra6: readonly ChapterTopicMeta[]
+  extra8: readonly ChapterTopicMeta[],
+  extra9And10: readonly ChapterTopicMeta[]
 ): readonly ChapterTopicMeta[] {
   const merged: ChapterTopicMeta[] = [];
   for (let tier = 0; tier < 6; tier++) {
     const slice = base42.slice(tier * 7, tier * 7 + 7);
-    merged.push(...slice, extra6[tier]);
+    merged.push(
+      ...slice,
+      extra8[tier],
+      extra9And10[tier * 2],
+      extra9And10[tier * 2 + 1]
+    );
   }
   return merged.map((topic, idx) => ({
     ...topic,
@@ -560,9 +695,10 @@ function interleaveTier8(
   }));
 }
 
-export const CHAPTER_TOPICS: readonly ChapterTopicMeta[] = interleaveTier8(
+export const CHAPTER_TOPICS: readonly ChapterTopicMeta[] = interleaveTier10(
   BASE_42_CHAPTER_TOPICS,
-  EXTRA_8_STANDARD_TOPICS
+  EXTRA_8_STANDARD_TOPICS,
+  EXTRA_9_10_STANDARD_TOPICS
 );
 
 /**
@@ -1066,9 +1202,133 @@ const EXTRA_8_ENGLISH_PRO_TOPICS: readonly ChapterTopicMeta[] = [
   },
 ];
 
-export const ENGLISH_PRO_TOPICS: readonly ChapterTopicMeta[] = interleaveTier8(
+const EXTRA_9_10_ENGLISH_PRO_TOPICS: readonly ChapterTopicMeta[] = [
+  {
+    unitNumber: 9,
+    level: 'A1',
+    unitTitle: 'Crisp Introductions & Credibility Openers',
+    grammarTitle: 'Framing Role & Scope in One Sentence',
+    grammarRule: 'Lead with active precision verbs ("oversee", "spearhead", "advise") instead of vague phrases like "help with".',
+    scene: 'greetings',
+    lessonTitles: ['Steward, Mandate, Liaison & Remit', 'Oversee, Advise, Convene & Brief', 'Executive Intro Pairs', 'First-Impression Briefing'],
+    lessonFocus: ['Credibility Nouns', 'Active Verbs', 'Intro Pairs', 'Executive Intro'],
+  },
+  {
+    unitNumber: 10,
+    level: 'A1',
+    unitTitle: 'Punctuality, Courtesy & Clear Expectations',
+    grammarTitle: 'Setting Expectations Without Friction',
+    grammarRule: 'Pair polite modal openers ("Would you kindly") with exact deadlines and deliverables.',
+    scene: 'cafe',
+    lessonTitles: ['Cadence, Courtesy, Clarity & Reliability', 'Confirm, Acknowledge, Notify & Revisit', 'Polite Standard Pairs', 'Aligning on Deadlines'],
+    lessonFocus: ['Standard Nouns', 'Courtesy Verbs', 'Expectation Pairs', 'Deadline Sync'],
+  },
+  {
+    unitNumber: 19,
+    level: 'A2',
+    unitTitle: 'Written Briefs & Executive Subject Lines',
+    grammarTitle: 'Bottom-Line-Up-Front (BLUF) Syntax',
+    grammarRule: 'Place the key recommendation or ask in clause one, followed by succinct supporting context.',
+    scene: 'study',
+    lessonTitles: ['Takeaway, Context, Rationale & Synopsis', 'Distill, Highlight, Condense & Frame', 'Briefing Craft Pairs', 'Editing a Busy Memo'],
+    lessonFocus: ['Memo Nouns', 'Editing Verbs', 'BLUF Pairs', 'Memo Polish'],
+  },
+  {
+    unitNumber: 20,
+    level: 'A2',
+    unitTitle: 'Client Discovery & Active Listening',
+    grammarTitle: 'Open-Ended Diagnostic Questions',
+    grammarRule: 'Use calm "What" and "How" frames ("How might we...") to uncover root goals without interrogation.',
+    scene: 'city',
+    lessonTitles: ['Objective, Constraint, Priority & Outcome', 'Paraphrase, Probe, Uncover & Reassure', 'Discovery Call Pairs', 'Leading a Discovery Call'],
+    lessonFocus: ['Discovery Nouns', 'Listening Verbs', 'Inquiry Pairs', 'Client Call'],
+  },
+  {
+    unitNumber: 29,
+    level: 'B1',
+    unitTitle: 'Stakeholder Updates & Early Risk Flagging',
+    grammarTitle: 'Balancing Candor With Mitigation',
+    grammarRule: 'Never flag a risk naked—pair "whereas / albeit" with a concrete mitigation path and owner.',
+    scene: 'executive',
+    lessonTitles: ['Exposure, Buffer, Mitigation & Status', 'Escalate, Cushion, Track & Rebalance', 'Risk Update Pairs', 'Flagging a Schedule Slip'],
+    lessonFocus: ['Risk Nouns', 'Control Verbs', 'Status Pairs', 'Sponsor Update'],
+  },
+  {
+    unitNumber: 30,
+    level: 'B1',
+    unitTitle: 'Project Scoping & Trade-Off Framing',
+    grammarTitle: 'Option A vs. Option B Structure',
+    grammarRule: 'Present decisions neutrally using parallel clauses so executives grasp trade-offs in seconds.',
+    scene: 'study',
+    lessonTitles: ['Scope, Capacity, Runway & Parity', 'Prioritize, Trade Off, Sequence & Defer', 'Scoping Matrix Pairs', 'Negotiating Sprint Scope'],
+    lessonFocus: ['Scoping Nouns', 'Decision Verbs', 'Option Pairs', 'Scope Review'],
+  },
+  {
+    unitNumber: 39,
+    level: 'B2',
+    unitTitle: 'Persuasive Pitching & Narrative Arcs',
+    grammarTitle: 'Problem → Tension → Resolution Cadence',
+    grammarRule: 'Vary sentence length intentionally and deploy cleft emphasis ("What unlocks scale is...") at pivotal turns.',
+    scene: 'executive',
+    lessonTitles: ['Catalyst, Thesis, Traction & Advantage', 'Anchor, Build, Illustrate & Clinch', 'Pitch Narrative Pairs', 'Winning a Strategy Pitch'],
+    lessonFocus: ['Pitch Nouns', 'Story Verbs', 'Arc Pairs', 'Board Pitch'],
+  },
+  {
+    unitNumber: 40,
+    level: 'B2',
+    unitTitle: 'Conflict Mediation & Constructive Candor',
+    grammarTitle: 'Separating Intent From Impact',
+    grammarRule: 'Use neutral observational language and subjunctive hedges ("Were we to align...") to diffuse defensiveness.',
+    scene: 'city',
+    lessonTitles: ['Friction, Consensus, Compromise & Alignment', 'Mediate, Reframe, Validate & Resolve', 'Mediation Dialogue Pairs', 'Resolving a Team Stalemate'],
+    lessonFocus: ['Mediation Nouns', 'Bridge Verbs', 'Candor Pairs', 'Conflict Resolution'],
+  },
+  {
+    unitNumber: 49,
+    level: 'C1',
+    unitTitle: 'Capital Allocation & Term-Sheet Nuance',
+    grammarTitle: 'Precision Conditionals in Finance',
+    grammarRule: 'State covenants, dilution, and upside strictly with unambiguous conditional clauses ("subject to", "provided that").',
+    scene: 'executive',
+    lessonTitles: ['Equity, Covenant, Leverage & Liquidity', 'Underwrite, Hedge, Allocate & Dilute', 'Term-Sheet Pairs', 'Closing a Financing Round'],
+    lessonFocus: ['Finance Nouns', 'Capital Verbs', 'Deal Pairs', 'Term Review'],
+  },
+  {
+    unitNumber: 50,
+    level: 'C1',
+    unitTitle: 'Regulatory Strategy & Public Policy',
+    grammarTitle: 'Neutral Institutional Register',
+    grammarRule: 'Employ precise passive voice where policy applies broadly and active verbs where accountability rests.',
+    scene: 'study',
+    lessonTitles: ['Statute, Precedent, Jurisdiction & Mandate', 'Comply, Interpret, Petition & Reform', 'Regulatory Brief Pairs', 'Briefing Legal Counsel'],
+    lessonFocus: ['Policy Nouns', 'Civic Verbs', 'Law Pairs', 'Counsel Review'],
+  },
+  {
+    unitNumber: 59,
+    level: 'C2',
+    unitTitle: 'Moral Philosophy & Enduring Stewardship',
+    grammarTitle: 'Balanced Concession & Ethical Precision',
+    grammarRule: 'Weave antithesis and measured understatement to lead value-driven choices without sanctimony.',
+    scene: 'study',
+    lessonTitles: ['Integrity, Equity, Duty & Humility', 'Discern, Safeguard, Steward & Elevate', 'Ethical Rhetoric Pairs', 'Boardroom Values Address'],
+    lessonFocus: ['Ethics Nouns', 'Steward Verbs', 'Values Pairs', 'Values Speech'],
+  },
+  {
+    unitNumber: 60,
+    level: 'C2',
+    unitTitle: 'Executive Rhetoric & World-Stage Capstone',
+    grammarTitle: 'Effortless Command of English Register',
+    grammarRule: 'Blend inverted conditionals, cleft emphasis, concise active verbs, and resonant cadence seamlessly.',
+    scene: 'executive',
+    lessonTitles: ['Gravitas, Lucidity, Vision & Horizon', 'Galvanize, Harmonize, Endure & Inspire', 'Capstone Oratory Pairs', 'World-Stage Finale'],
+    lessonFocus: ['Oratory Nouns', 'Mastery Verbs', 'Capstone Pairs', 'Grand Finale'],
+  },
+];
+
+export const ENGLISH_PRO_TOPICS: readonly ChapterTopicMeta[] = interleaveTier10(
   BASE_42_ENGLISH_PRO_TOPICS,
-  EXTRA_8_ENGLISH_PRO_TOPICS
+  EXTRA_8_ENGLISH_PRO_TOPICS,
+  EXTRA_9_10_ENGLISH_PRO_TOPICS
 );
 
 export function getChapterTopicsForCourse(courseId: string): readonly ChapterTopicMeta[] {

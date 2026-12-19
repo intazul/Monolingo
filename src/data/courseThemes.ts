@@ -282,6 +282,60 @@ const EXTRA_GREETINGS: Record<
     afternoon: {native: 'God ettermiddag!', english: 'Good afternoon'},
     evening: {native: 'God kveld!', english: 'Good evening'},
   },
+  swahili: {
+    base: 'italian',
+    morning: {native: 'Habari za asubuhi!', english: 'Good morning'},
+    afternoon: {native: 'Habari za mchana!', english: 'Good afternoon'},
+    evening: {native: 'Habari za jioni!', english: 'Good evening'},
+  },
+  thai: {
+    base: 'japanese',
+    morning: {native: 'อรุณสวัสดิ์ครับ', english: 'Good morning'},
+    afternoon: {native: 'สวัสดีครับ', english: 'Hello'},
+    evening: {native: 'สายัณห์สวัสดิ์ครับ', english: 'Good evening'},
+  },
+  urdu: {
+    base: 'bangla',
+    morning: {native: 'صبح بخیر!', english: 'Good morning'},
+    afternoon: {native: 'السلام علیکم!', english: 'Peace be upon you'},
+    evening: {native: 'شام بخیر!', english: 'Good evening'},
+  },
+  persian: {
+    base: 'french',
+    morning: {native: 'صبح بخیر!', english: 'Good morning'},
+    afternoon: {native: 'روز بخیر!', english: 'Good afternoon'},
+    evening: {native: 'عصر بخیر!', english: 'Good evening'},
+  },
+  hebrew: {
+    base: 'spanish',
+    morning: {native: 'בוקר טוב!', english: 'Good morning'},
+    afternoon: {native: 'צהריים טובים!', english: 'Good afternoon'},
+    evening: {native: 'ערב טוב!', english: 'Good evening'},
+  },
+  ukrainian: {
+    base: 'spanish',
+    morning: {native: 'Доброго ранку!', english: 'Good morning'},
+    afternoon: {native: 'Добрий день!', english: 'Good afternoon'},
+    evening: {native: 'Добрий вечір!', english: 'Good evening'},
+  },
+  czech: {
+    base: 'german',
+    morning: {native: 'Dobré ráno!', english: 'Good morning'},
+    afternoon: {native: 'Dobrý den!', english: 'Good afternoon'},
+    evening: {native: 'Dobrý večer!', english: 'Good evening'},
+  },
+  finnish: {
+    base: 'french',
+    morning: {native: 'Hyvää huomenta!', english: 'Good morning'},
+    afternoon: {native: 'Hyvää päivää!', english: 'Good afternoon'},
+    evening: {native: 'Hyvää iltaa!', english: 'Good evening'},
+  },
+  romanian: {
+    base: 'mandarin',
+    morning: {native: 'Bună dimineața!', english: 'Good morning'},
+    afternoon: {native: 'Bună ziua!', english: 'Good afternoon'},
+    evening: {native: 'Bună seara!', english: 'Good evening'},
+  },
 };
 
 export function getCourseVisualTheme(courseId: string): CourseVisualTheme {

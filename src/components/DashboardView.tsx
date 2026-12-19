@@ -1,4 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {createPortal} from 'react-dom';
 import {
   ArrowRight,
   BookOpen,
@@ -64,30 +65,12 @@ interface DashboardViewProps {
 }
 
 type StudioTab = 'next' | 'builder' | 'flash' | 'phrasebook';
-type LanguageFamily = 'all' | 'pro' | 'romance' | 'germanic' | 'asian' | 'more';
 
 interface BuilderTile {
   id: string;
   word: string;
   gloss: string;
 }
-
-const LANGUAGE_FAMILIES: Record<Exclude<LanguageFamily, 'all'>, string[]> = {
-  pro: ['english'],
-  romance: ['spanish', 'french', 'italian', 'portuguese'],
-  germanic: ['german', 'dutch', 'swedish', 'norwegian'],
-  asian: ['bangla', 'japanese', 'mandarin', 'korean', 'hindi', 'vietnamese', 'indonesian'],
-  more: ['arabic', 'russian', 'turkish', 'greek', 'polish'],
-};
-
-const FAMILY_TABS: readonly {id: LanguageFamily; label: string}[] = [
-  {id: 'all', label: 'All'},
-  {id: 'pro', label: 'English Pro'},
-  {id: 'romance', label: 'Romance'},
-  {id: 'germanic', label: 'Germanic'},
-  {id: 'asian', label: 'Asian'},
-  {id: 'more', label: 'More'},
-];
 
 const TIER_ACCENTS: Record<string, string> = {
   A1: '#10B981',
@@ -250,7 +233,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // Language switcher & audio speed state
   const [courseMenuOpen, setCourseMenuOpen] = useState(false);
-  const [familyFilter, setFamilyFilter] = useState<LanguageFamily>('all');
   const [courseSearch, setCourseSearch] = useState('');
   const [slowAudio, setSlowAudio] = useState(false);
 
@@ -261,6 +243,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [focusFinished, setFocusFinished] = useState(false);
 
   const focusRewardedRef = useRef(false);
+
+  useEffect(() => {
+    if (!courseMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setCourseMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [courseMenuOpen]);
 
   useEffect(() => {
     if (!focusRunning) return;
@@ -341,9 +335,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const filteredSwitcherCourses = useMemo(() => {
     const q = courseSearch.trim().toLowerCase();
     return COURSES.filter((c) => {
-      if (familyFilter !== 'all' && !LANGUAGE_FAMILIES[familyFilter].includes(c.id)) {
-        return false;
-      }
       if (!q) return true;
       return (
         c.name.toLowerCase().includes(q) ||
@@ -351,7 +342,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         c.id.toLowerCase().includes(q)
       );
     });
-  }, [familyFilter, courseSearch]);
+  }, [courseSearch]);
 
   const filteredChapterPhrases = useMemo(() => {
     const q = phraseQuery.trim().toLowerCase();
@@ -520,101 +511,99 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </section>
 
-        {/* Expandable Language Family-Filtered Switcher Panel */}
-        {courseMenuOpen && (
-          <section className="p-4 sm:p-5 rounded-[28px] bg-white/95 backdrop-blur-2xl ring-1 ring-slate-900/[0.06] shadow-[0_24px_64px_-12px_rgba(15,23,42,0.12)] animate-panel-reveal space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-1 p-1 rounded-full bg-slate-100/90 overflow-x-auto max-w-full">
-                {FAMILY_TABS.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setFamilyFilter(tab.id)}
-                    className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                      familyFilter === tab.id
-                        ? 'bg-slate-900 text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-950'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
+        {/* Modal Language Switcher Popup (blurred backdrop, zero layout shift) */}
+        {courseMenuOpen &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Choose language course"
+              onClick={() => setCourseMenuOpen(false)}
+              className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-md flex items-center justify-center p-4 animate-backdrop-in"
+            >
+              <section
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-3xl max-h-[85dvh] flex flex-col p-4 sm:p-6 rounded-[28px] bg-white/95 backdrop-blur-2xl ring-1 ring-slate-900/[0.08] shadow-[0_28px_80px_-16px_rgba(15,23,42,0.28)] animate-modal-in space-y-3.5"
+              >
+                <div className="shrink-0 flex items-center gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={courseSearch}
+                      onChange={(e) => setCourseSearch(e.target.value)}
+                      placeholder={`Filter ${COURSES.length} offline languages…`}
+                      aria-label="Filter languages"
+                      autoFocus
+                      className="w-full pl-8 pr-7 py-2 rounded-full bg-slate-100/90 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/60"
+                    />
+                    {courseSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setCourseSearch('')}
+                        aria-label="Clear filter"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
 
-              <div className="flex items-center gap-2 flex-1 sm:flex-none min-w-[200px]">
-                <div className="relative flex-1 min-w-0">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="search"
-                    value={courseSearch}
-                    onChange={(e) => setCourseSearch(e.target.value)}
-                    placeholder={`Filter ${COURSES.length} offline languages…`}
-                    aria-label="Filter languages"
-                    className="w-full pl-8 pr-7 py-1.5 rounded-full bg-slate-100/90 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/60"
-                  />
-                  {courseSearch && (
-                    <button
-                      type="button"
-                      onClick={() => setCourseSearch('')}
-                      aria-label="Clear filter"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setCourseMenuOpen(false)}
+                    aria-label="Close language switcher"
+                    className="w-8 h-8 rounded-full bg-slate-100 text-slate-500 hover:text-slate-900 hover:bg-slate-200 flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setCourseMenuOpen(false)}
-                  aria-label="Close language switcher"
-                  className="p-1.5 rounded-full text-slate-400 hover:text-slate-800 hover:bg-slate-100 cursor-pointer shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {filteredSwitcherCourses.map((c) => {
-                const selected = c.id === course.id;
-                const isOfflineSaved = downloadedIds.includes(c.id);
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectCourse(c.id);
-                      setCourseMenuOpen(false);
-                    }}
-                    className={`px-3.5 py-2.5 rounded-2xl text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
-                      selected
-                        ? 'bg-slate-900 text-white shadow-sm'
-                        : 'bg-slate-50/90 hover:bg-slate-100 text-slate-900'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold truncate">{c.name}</div>
-                      <div
-                        className={`text-[10px] truncate ${
-                          selected ? 'text-slate-300' : 'text-slate-500'
-                        }`}
-                      >
-                        {c.nativeName} · {isOfflineSaved ? 'Saved' : 'Ready'}
-                      </div>
-                    </div>
-                    {selected && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
-                  </button>
-                );
-              })}
-            </div>
-            {filteredSwitcherCourses.length === 0 && (
-              <p className="text-xs text-slate-500 text-center py-1">
-                No languages matched “{courseSearch}”.
-              </p>
-            )}
-          </section>
-        )}
+                <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                    {filteredSwitcherCourses.map((c) => {
+                      const selected = c.id === course.id;
+                      const isOfflineSaved = downloadedIds.includes(c.id);
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            onSelectCourse(c.id);
+                            setCourseMenuOpen(false);
+                          }}
+                          className={`px-3.5 py-2.5 rounded-2xl text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                            selected
+                              ? 'bg-slate-900 text-white shadow-sm'
+                              : 'bg-slate-50/90 hover:bg-slate-100 text-slate-900'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold truncate">{c.name}</div>
+                            <div
+                              className={`text-[10px] truncate ${
+                                selected ? 'text-slate-300' : 'text-slate-500'
+                              }`}
+                            >
+                              {c.nativeName} · {isOfflineSaved ? 'Saved' : 'Ready'}
+                            </div>
+                          </div>
+                          {selected && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {filteredSwitcherCourses.length === 0 && (
+                    <p className="text-xs text-slate-500 text-center py-4">
+                      No languages matched “{courseSearch}”.
+                    </p>
+                  )}
+                </div>
+              </section>
+            </div>,
+            document.body
+          )}
 
         {/* Row 2: Main 12-Column Atelier Split (Mastery Dial + Obsidian Practice Studio) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch w-full">

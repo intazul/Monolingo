@@ -7,6 +7,11 @@ import type {
 import {CHAPTER_BANKS} from './banks';
 import {CEFR_LEVELS} from './courses';
 import {
+  getGrammarAtlas,
+  getGrammarGuideForLevel,
+  type LanguageGrammarAtlas,
+} from './grammarAtlas';
+import {
   CHAPTERS_PER_LEVEL,
   getChapterTopicsForCourse,
   parseWordGloss,
@@ -26,28 +31,63 @@ export interface DeepTeachItem {
   exampleEnglish: string;
   exampleBreakdown?: WordGloss[];
   memoryTip: string;
+  grammarInsight?: string;
 }
 
 export type LessonKind = 'lesson' | 'revision' | 'checkpoint' | 'capstone';
 
 export interface DeepLesson {
   id: string; // `${courseId}:L${lessonNumber}`
-  lessonNumber: number; // 1..252
+  lessonNumber: number; // 1..360
   lessonKind: LessonKind;
   level: CEFRLevel;
-  unitNumber: number; // 1..42
+  unitNumber: number; // 1..60
   unitTitle: string;
   title: string;
   focusSkill: string;
   animeScene: AnimeSceneKey;
   grammarTitle: string;
   grammarRule: string;
+  wordOrder: string;
+  grammarFormula: string;
+  grammarPatternTitle: string;
+  grammarPatternExample: string;
+  grammarPatternPhonetic: string;
+  grammarPatternEnglish: string;
+  grammarPatternNote: string;
+  grammarPitfall: string;
   teachItems: DeepTeachItem[];
   dialogueTurns: DialogueTurn[];
   exercises: QuizQuestion[];
 }
 
-function tupleToTeachItem(id: string, tuple: VocabTuple): DeepTeachItem {
+function buildItemGrammarInsight(
+  pos: string,
+  atlas: LanguageGrammarAtlas,
+  formula: string
+): string {
+  const p = pos.toLowerCase();
+  if (p.includes('verb')) {
+    return `${atlas.verbSystem.split('.')[0]}. Pattern: ${formula}.`;
+  }
+  if (p.includes('noun')) {
+    return `${atlas.nounSystem.split('.')[0]}.`;
+  }
+  if (p.includes('conj')) {
+    return `Connector link: ${atlas.connectors}`;
+  }
+  if (p.includes('sentence') || p.includes('phrase')) {
+    return `Order: ${atlas.wordOrder.split('(')[0].trim()} · ${formula}`;
+  }
+  return `Grammar cue: ${atlas.politeness.split('.')[0]}.`;
+}
+
+function tupleToTeachItem(
+  id: string,
+  tuple: VocabTuple,
+  atlas: LanguageGrammarAtlas,
+  formula: string
+): DeepTeachItem {
   const [
     term,
     phonetic,
@@ -74,6 +114,7 @@ function tupleToTeachItem(id: string, tuple: VocabTuple): DeepTeachItem {
     exampleEnglish,
     exampleBreakdown: parsedExample.length > 0 ? parsedExample : undefined,
     memoryTip,
+    grammarInsight: buildItemGrammarInsight(partOfSpeech, atlas, formula),
   };
 }
 
@@ -119,12 +160,15 @@ function makeExercisesForItems(
   allPool: DeepTeachItem[],
   courseId: string,
   lessonNum: number,
-  kind: LessonKind
+  kind: LessonKind,
+  level: CEFRLevel
 ): QuizQuestion[] {
   const result: QuizQuestion[] = [];
   const translationPool = allPool.map((p) => p.translation);
   const termPool = allPool.map((p) => p.term);
   const examplePool = allPool.map((p) => p.exampleEnglish);
+  const atlas = getGrammarAtlas(courseId);
+  const guide = getGrammarGuideForLevel(courseId, level);
 
   const primaryTargets: DeepTeachItem[] =
     kind === 'revision'
@@ -150,6 +194,7 @@ function makeExercisesForItems(
       id: `${courseId}-L${lessonNum}-q${idx + 1}`,
       type: isListening ? 'listening' : 'choice',
       audioText: isListening ? item.term : undefined,
+      audioPhonetic: isListening ? item.phonetic : undefined,
       prompt: isListening
         ? `Listen carefully and select what "${item.term}" means:`
         : `What does "${item.term}" (${item.phonetic}) mean?`,
@@ -189,6 +234,36 @@ function makeExercisesForItems(
     });
   });
 
+  // Integrated Grammar Pattern Question (in every lesson so grammar is learned as a whole!)
+  const otherLevels = (['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as CEFRLevel[]).filter(
+    (lv) => lv !== level
+  );
+  const gCorrect = `${guide.title}: ${guide.formula}`;
+  const gDistractors = otherLevels
+    .slice(0, 3)
+    .map((lv) => {
+      const alt = atlas.levelGuides[lv];
+      return `${alt.title}: ${alt.formula}`;
+    })
+    .filter((d) => d !== gCorrect);
+
+  if (gDistractors.length === 3) {
+    const gOpts = [gCorrect, ...gDistractors];
+    const gShift = lessonNum % gOpts.length;
+    const gRotated = gOpts.map((_, i) => gOpts[(i - gShift + gOpts.length) % gOpts.length]);
+    result.push({
+      id: `${courseId}-L${lessonNum}-gramQ`,
+      type: 'listening',
+      audioText: guide.example,
+      audioPhonetic: guide.phonetic,
+      prompt: `Grammar in Action: Which structure builds "${guide.example}" ("${guide.english}")?`,
+      sentenceWithBlank: `${guide.example}  ·  /${guide.phonetic}/`,
+      options: gRotated,
+      correctIndex: gRotated.indexOf(gCorrect),
+      explanation: `${guide.note} Pitfall tip: ${atlas.pitfall}`,
+    });
+  }
+
   // Contextual sentence comprehension check (present on checkpoints, capstones, and revisions)
   if (kind === 'checkpoint' || kind === 'capstone' || kind === 'revision') {
     const anchor =
@@ -211,6 +286,7 @@ function makeExercisesForItems(
         id: `${courseId}-L${lessonNum}-ctxQ`,
         type: 'listening',
         audioText: anchor.exampleNative,
+        audioPhonetic: anchor.phonetic,
         prompt: 'Listen to the full sentence and choose its accurate meaning:',
         sentenceWithBlank: anchor.exampleNative,
         options: rotated,
@@ -267,12 +343,14 @@ function buildConversationTurns(
 export function buildDeepLessons(course: LanguageCourse): DeepLesson[] {
   const bank = CHAPTER_BANKS[course.id] ?? CHAPTER_BANKS.english ?? CHAPTER_BANKS.spanish;
   const topics = getChapterTopicsForCourse(course.id);
+  const atlas = getGrammarAtlas(course.id);
   const lessons: DeepLesson[] = [];
 
   const chapterItemsList: DeepTeachItem[][] = topics.map((topic, chapterIdx) => {
     const rawChapter = bank[chapterIdx] ?? bank[chapterIdx % bank.length] ?? [];
+    const guide = getGrammarGuideForLevel(course.id, topic.level);
     return rawChapter.map((tuple, itemIdx) =>
-      tupleToTeachItem(`${course.id}-c${topic.unitNumber}-w${itemIdx + 1}`, tuple)
+      tupleToTeachItem(`${course.id}-c${topic.unitNumber}-w${itemIdx + 1}`, tuple, atlas, guide.formula)
     );
   });
 
@@ -284,6 +362,18 @@ export function buildDeepLessons(course: LanguageCourse): DeepLesson[] {
     const chapterItems = chapterItemsList[chapterIdx] ?? [];
     const levelLabel =
       CEFR_LEVELS.find((l) => l.level === topic.level)?.label ?? topic.level;
+    const guide = getGrammarGuideForLevel(course.id, topic.level);
+
+    const sharedGrammar = {
+      wordOrder: atlas.wordOrder,
+      grammarFormula: guide.formula,
+      grammarPatternTitle: guide.title,
+      grammarPatternExample: guide.example,
+      grammarPatternPhonetic: guide.phonetic,
+      grammarPatternEnglish: guide.english,
+      grammarPatternNote: guide.note,
+      grammarPitfall: atlas.pitfall,
+    };
 
     // Stops 1..4: Gentle scaffold (4 words -> 4 builders -> 4 pairs -> 4 conversation lines)
     for (let stopIdx = 0; stopIdx < 4; stopIdx++) {
@@ -310,6 +400,7 @@ export function buildDeepLessons(course: LanguageCourse): DeepLesson[] {
         animeScene: topic.scene,
         grammarTitle: topic.grammarTitle,
         grammarRule: topic.grammarRule,
+        ...sharedGrammar,
         teachItems: sliceItems,
         dialogueTurns,
         exercises: makeExercisesForItems(
@@ -317,7 +408,8 @@ export function buildDeepLessons(course: LanguageCourse): DeepLesson[] {
           allPool,
           course.id,
           lessonNumber,
-          'lesson'
+          'lesson',
+          topic.level
         ),
       });
 
@@ -345,7 +437,8 @@ export function buildDeepLessons(course: LanguageCourse): DeepLesson[] {
       focusSkill: `${levelLabel} · 16-Item Recall & Synthesis`,
       animeScene: topic.scene,
       grammarTitle: `Chapter ${topic.unitNumber} Revision`,
-      grammarRule: `Review all 16 unique words, pairs, and conversation lines from Chapter ${topic.unitNumber} before unlocking the checkpoint gate.`,
+      grammarRule: `Review all 16 words, expressions, and grammar patterns from Chapter ${topic.unitNumber} before unlocking the checkpoint gate.`,
+      ...sharedGrammar,
       teachItems: chapterItems,
       dialogueTurns: revisionDialogue,
       exercises: makeExercisesForItems(
@@ -353,12 +446,13 @@ export function buildDeepLessons(course: LanguageCourse): DeepLesson[] {
         allPool,
         course.id,
         lessonNumber,
-        'revision'
+        'revision',
+        topic.level
       ),
     });
     lessonNumber += 1;
 
-    // Stop 6: Chapter Checkpoint Gate (or CEFR Graduation Exam every 7 chapters)
+    // Stop 6: Chapter Checkpoint Gate (or CEFR Graduation Exam every 10 chapters)
     const isCapstone = topic.unitNumber % CHAPTERS_PER_LEVEL === 0;
     const gateKind: LessonKind = isCapstone ? 'capstone' : 'checkpoint';
     const gateItems = [
@@ -385,7 +479,8 @@ export function buildDeepLessons(course: LanguageCourse): DeepLesson[] {
       grammarTitle: topic.grammarTitle,
       grammarRule: isCapstone
         ? `Prove your mastery of CEFR ${topic.level} across Chapters ${topic.unitNumber - (CHAPTERS_PER_LEVEL - 1)}–${topic.unitNumber} to advance to a brand-new tier.`
-        : `Clear this Chapter ${topic.unitNumber} checkpoint to unlock Chapter ${topic.unitNumber + 1} with 16 brand-new words and expressions.`,
+        : `Clear this Chapter ${topic.unitNumber} checkpoint to unlock Chapter ${topic.unitNumber + 1} with 16 expressions and integrated grammar.`,
+      ...sharedGrammar,
       teachItems: gateItems,
       dialogueTurns: revisionDialogue,
       exercises: makeExercisesForItems(
@@ -393,7 +488,8 @@ export function buildDeepLessons(course: LanguageCourse): DeepLesson[] {
         allPool,
         course.id,
         lessonNumber,
-        gateKind
+        gateKind,
+        topic.level
       ),
     });
     lessonNumber += 1;

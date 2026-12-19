@@ -12,11 +12,21 @@ import {
   Trash2,
   Unlock,
   Upload,
+  Volume2,
   X,
 } from 'lucide-react';
 import {COURSES, getCourseById} from '../data/courses';
+import {buildDeepLessons} from '../data/deepLessons';
 import {TOTAL_CHAPTERS, TOTAL_STOPS} from '../data/vocabTypes';
 import type {LanguageCourse, UserProgressState} from '../types/curriculum';
+import {
+  getAudioEngineStatus,
+  getAudioPrefs,
+  precacheCourseAudioClips,
+  setAudioPrefs,
+  type AudioMode,
+} from '../utils/audioSpeech';
+import {clearAudioCache, getAudioCacheStats} from '../utils/offlineAudioSynth';
 import {sendLocalPushNotification} from '../utils/storage';
 import {PWAInstallButton} from './PWAInstallButton';
 
@@ -44,10 +54,14 @@ type SettingsCategory = 'languages' | 'offline' | 'study' | 'backup';
 type FamilyFilter = 'all' | 'european' | 'asian' | 'south-asian' | 'global';
 
 const FAMILY_GROUPS: Record<Exclude<FamilyFilter, 'all'>, string[]> = {
-  european: ['spanish', 'french', 'german', 'italian', 'portuguese', 'russian', 'dutch', 'greek', 'swedish', 'polish', 'norwegian'],
-  asian: ['japanese', 'mandarin', 'korean', 'vietnamese', 'indonesian'],
-  'south-asian': ['bangla', 'hindi'],
-  global: ['english', 'arabic', 'turkish'],
+  european: [
+    'spanish', 'french', 'german', 'italian', 'portuguese', 'russian',
+    'dutch', 'greek', 'swedish', 'polish', 'norwegian',
+    'ukrainian', 'czech', 'finnish', 'romanian',
+  ],
+  asian: ['japanese', 'mandarin', 'korean', 'vietnamese', 'indonesian', 'thai'],
+  'south-asian': ['bangla', 'hindi', 'urdu'],
+  global: ['english', 'arabic', 'turkish', 'swahili', 'persian', 'hebrew'],
 };
 
 const FAMILY_FILTERS: {id: FamilyFilter; label: string}[] = [
@@ -95,12 +109,31 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const [confirmReset, setConfirmReset] = useState(false);
   const [rendered, setRendered] = useState(open);
   const [closing, setClosing] = useState(false);
+  const [audioMode, setAudioMode] = useState<AudioMode>(() => getAudioPrefs().mode);
+  const [audioCacheStats, setAudioCacheStats] = useState<{count: number; totalKB: number}>({
+    count: 0,
+    totalKB: 0,
+  });
+  const [cachingAudio, setCachingAudio] = useState(false);
+  const [audioCachePct, setAudioCachePct] = useState(0);
+  const [audioCacheMsg, setAudioCacheMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeCourse = useMemo(
     () => getCourseById(progress.activeCourseId),
     [progress.activeCourseId]
   );
+
+  const audioEngineInfo = useMemo(
+    () => getAudioEngineStatus(activeCourse.speechLang),
+    [activeCourse.speechLang]
+  );
+
+  useEffect(() => {
+    if (open && activeCategory === 'offline') {
+      void getAudioCacheStats().then(setAudioCacheStats);
+    }
+  }, [open, activeCategory]);
 
   useEffect(() => {
     if (open) {
@@ -519,6 +552,116 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   <div className="pt-1 border-t border-slate-100">
                     <PWAInstallButton />
                   </div>
+                </div>
+              </section>
+
+              {/* Sub-section 2A-2: 100% Offline Audio Engine & Clip Cache */}
+              <section className="space-y-2.5">
+                <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 px-1">
+                  <span>Offline Audio Engine</span>
+                  <span className="tabular-nums">
+                    {audioCacheStats.count} clips · {audioCacheStats.totalKB} KB
+                  </span>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-white ring-1 ring-slate-900/[0.05] shadow-[0_8px_24px_rgba(15,23,42,0.05)] space-y-3">
+                  <div className="flex items-start gap-2.5">
+                    <span className="w-8 h-8 rounded-xl bg-sky-50 text-sky-800 flex items-center justify-center shrink-0">
+                      <Volume2 className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-950">
+                        {audioEngineInfo.label}
+                      </div>
+                      <p className="text-[11px] text-slate-600 leading-snug mt-0.5">
+                        {audioEngineInfo.detail}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-slate-100">
+                    {(
+                      [
+                        {id: 'auto', label: 'Auto'},
+                        {id: 'offline', label: 'Offline Synth'},
+                        {id: 'native', label: 'Device Voice'},
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          setAudioMode(m.id);
+                          setAudioPrefs({mode: m.id});
+                        }}
+                        className={`py-1.5 px-2 rounded-full text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                          audioMode === m.id
+                            ? 'bg-slate-950 text-white'
+                            : 'text-slate-600 hover:text-slate-950'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={cachingAudio}
+                      onClick={async () => {
+                        setCachingAudio(true);
+                        setAudioCachePct(0);
+                        setAudioCacheMsg(null);
+                        try {
+                          const lessons = buildDeepLessons(activeCourse);
+                          const clips = lessons.slice(0, 30).flatMap((l) =>
+                            l.teachItems.map((it) => ({text: it.term, phonetic: it.phonetic}))
+                          );
+                          const added = await precacheCourseAudioClips(
+                            activeCourse.speechLang,
+                            clips,
+                            setAudioCachePct
+                          );
+                          const stats = await getAudioCacheStats();
+                          setAudioCacheStats(stats);
+                          setAudioCacheMsg(
+                            added > 0
+                              ? `Cached ${added} new offline audio clips for ${activeCourse.name}.`
+                              : `${activeCourse.name} core audio clips are already cached offline.`
+                          );
+                        } finally {
+                          setCachingAudio(false);
+                        }
+                      }}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-slate-950 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer min-h-[38px]"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>
+                        {cachingAudio
+                          ? `Caching Audio (${audioCachePct}%)…`
+                          : `Cache ${activeCourse.name.split(' ')[0]} Audio`}
+                      </span>
+                    </button>
+                    {audioCacheStats.count > 0 && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await clearAudioCache();
+                          setAudioCacheStats({count: 0, totalKB: 0});
+                          setAudioCacheMsg('Cleared cached offline audio clips.');
+                        }}
+                        title="Clear cached audio clips"
+                        className="p-2.5 rounded-full bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-700 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {audioCacheMsg && (
+                    <p className="text-[11px] text-emerald-800 font-medium">{audioCacheMsg}</p>
+                  )}
                 </div>
               </section>
 

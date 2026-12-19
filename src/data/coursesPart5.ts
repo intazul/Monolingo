@@ -1,0 +1,291 @@
+import type {CEFRLevel, LanguageCourse, LevelModule} from '../types/curriculum';
+
+function makeLevel(
+  id: string,
+  level: CEFRLevel,
+  title: string,
+  subtitle: string,
+  partner: string,
+  turn1: [string, string, string],
+  turn2: [string, string, string],
+  word: [string, string, string, string, string],
+  quizPrompt: string,
+  quizOpts: [string, string, string, string],
+  quizExpl: string
+): LevelModule {
+  return {
+    level,
+    title,
+    subtitle,
+    estimatedMinutes: level === 'A1' || level === 'A2' ? 8 : 10,
+    dialogue: {
+      id: `${id}-${level.toLowerCase()}-dlg`,
+      title,
+      context: subtitle,
+      illustration: level === 'A1' ? 'greetings' : level === 'A2' ? 'directions' : level === 'B1' ? 'market' : 'office',
+      turns: [
+        {id: 't1', speaker: partner, role: 'Partner', native: turn1[0], phonetic: turn1[1], english: turn1[2]},
+        {id: 't2', speaker: 'You', role: 'You', native: turn2[0], phonetic: turn2[1], english: turn2[2]},
+      ],
+    },
+    flashcards: [
+      {
+        id: `${id}-${level.toLowerCase()}-1`,
+        term: word[0],
+        phonetic: word[1],
+        translation: word[2],
+        partOfSpeech: word[3],
+        exampleNative: turn2[0],
+        examplePhonetic: turn2[1],
+        exampleEnglish: turn2[2],
+        illustration: 'greetings',
+        usageNote: word[4],
+      },
+    ],
+    quiz: [
+      {
+        id: `${id}-${level.toLowerCase()}-q1`,
+        type: 'choice',
+        prompt: quizPrompt,
+        options: quizOpts,
+        correctIndex: 0,
+        explanation: quizExpl,
+      },
+    ],
+    pronunciationDrills: [
+      {
+        id: `${id}-${level.toLowerCase()}-p1`,
+        phrase: turn2[0],
+        phonetic: turn2[1],
+        english: turn2[2],
+        articulationTip: word[4],
+      },
+    ],
+  };
+}
+
+function buildNewCourse(cfg: {
+  id: string;
+  name: string;
+  nativeName: string;
+  family: string;
+  script: string;
+  speechLang: string;
+  rtl?: boolean;
+  packSizeKB: number;
+  greeting: string;
+  greetingPhonetic: string;
+  greetingEnglish: string;
+  summary: string;
+  partner: string;
+  helloReply: [string, string, string];
+  askHelp: [string, string, string];
+  thanksReply: [string, string, string];
+  coreWord: [string, string, string, string, string];
+}): LanguageCourse {
+  const mk = (level: CEFRLevel, title: string, subtitle: string) =>
+    makeLevel(
+      cfg.id,
+      level,
+      title,
+      subtitle,
+      cfg.partner,
+      [cfg.greeting, cfg.greetingPhonetic, cfg.greetingEnglish],
+      level === 'A1' ? cfg.helloReply : level === 'A2' ? cfg.askHelp : cfg.thanksReply,
+      cfg.coreWord,
+      `What does "${cfg.coreWord[0]}" mean in ${cfg.name}?`,
+      [cfg.coreWord[2], 'Yesterday', 'Turn left', 'How much?'],
+      `"${cfg.coreWord[0]}" (${cfg.coreWord[1]}) means "${cfg.coreWord[2]}".`
+    );
+
+  return {
+    id: cfg.id,
+    name: cfg.name,
+    nativeName: cfg.nativeName,
+    family: cfg.family,
+    script: cfg.script,
+    speechLang: cfg.speechLang,
+    rtl: cfg.rtl,
+    packSizeKB: cfg.packSizeKB,
+    greeting: cfg.greeting,
+    greetingPhonetic: cfg.greetingPhonetic,
+    greetingEnglish: cfg.greetingEnglish,
+    summary: cfg.summary,
+    modules: {
+      A1: mk('A1', 'Warm Greetings & Core Flow', 'Build natural openers, politeness, and everyday rhythm.'),
+      A2: mk('A2', 'Directions, Cafés & Daily Navigation', 'Ask clearly, order smoothly, and move through the city.'),
+      B1: mk('B1', 'Conversations, Plans & Stories', 'Express reasons, past moments, and everyday choices.'),
+      B2: mk('B2', 'Work, Culture & Balanced Opinions', 'Explain pros and cons calmly with connected clauses.'),
+      C1: mk('C1', 'Professional & Formal Fluency', 'Navigate meetings, agreements, and polite nuance.'),
+      C2: mk('C2', 'Executive Poise & Full Mastery', 'Command idioms, rhetoric, and subtle tone effortlessly.'),
+    },
+  };
+}
+
+export const COURSES_PART_5: LanguageCourse[] = [
+  buildNewCourse({
+    id: 'swahili',
+    name: 'Swahili',
+    nativeName: 'Kiswahili',
+    family: 'Bantu',
+    script: 'Latin',
+    speechLang: 'sw-KE',
+    packSizeKB: 1290,
+    greeting: 'Habari za asubuhi!',
+    greetingPhonetic: 'hah-BAH-ree zah ah-soo-BOO-hee',
+    greetingEnglish: 'Good morning!',
+    summary: 'Speak East Africa’s warm, musical lingua franca with noun-class harmony and offline audio.',
+    partner: 'Amina',
+    helloReply: ['Nzuri sana, asante! Na wewe?', 'nzoo-REE SAH-nah, ah-SAHN-teh', 'Very well, thank you! And you?'],
+    askHelp: ['Samahani, kituo kiko wapi?', 'sah-mah-HAH-nee, kee-TOO-oh KEE-koh WAH-pee', 'Excuse me, where is the station?'],
+    thanksReply: ['Asante sana kwa msaada wako.', 'ah-SAHN-teh SAH-nah kwah m-sah-AH-dah', 'Thank you very much for your help.'],
+    coreWord: ['Asante', 'ah-SAHN-teh', 'Thank you', 'Phrase', 'Stress falls cleanly on the second-to-last syllable.'],
+  }),
+  buildNewCourse({
+    id: 'thai',
+    name: 'Thai',
+    nativeName: 'ภาษาไทย',
+    family: 'Kra-Dai',
+    script: 'Thai',
+    speechLang: 'th-TH',
+    packSizeKB: 1340,
+    greeting: 'สวัสดีครับ',
+    greetingPhonetic: 'sah-wah-DEE krahp',
+    greetingEnglish: 'Hello (polite)',
+    summary: 'Learn practical Thai conversation, polite particles, classifiers, and five-tone rhythm.',
+    partner: 'Niran',
+    helloReply: ['สบายดีครับ ขอบคุณครับ', 'sah-BY-dee krahp, kohp-KOON krahp', 'I am well, thank you.'],
+    askHelp: ['ขอโทษครับ สถานีอยู่ที่ไหนครับ', 'koh-TOHT krahp, sah-TAH-nee yoo tee-NY', 'Excuse me, where is the station?'],
+    thanksReply: ['ไม่เป็นไรครับ ยินดีครับ', 'my pen RY krahp, yin-DEE krahp', 'No problem at all, glad to help.'],
+    coreWord: ['ขอบคุณ', 'kohp-KOON', 'Thank you', 'Phrase', 'Add khrap (male) or kha (female) for warmth.'],
+  }),
+  buildNewCourse({
+    id: 'urdu',
+    name: 'Urdu',
+    nativeName: 'اردو',
+    family: 'Indo-Aryan',
+    script: 'Nastaliq',
+    speechLang: 'ur-PK',
+    rtl: true,
+    packSizeKB: 1320,
+    greeting: 'السلام علیکم، کیسے ہیں آپ؟',
+    greetingPhonetic: 'as-sa-LAA-mu a-LAY-kum, KAY-seh hyn ahp',
+    greetingEnglish: 'Peace be upon you, how are you?',
+    summary: 'Master gracious Urdu etiquette, SOV sentence structure, gender harmony, and expressive idiom.',
+    partner: 'Tariq',
+    helloReply: ['میں بالکل ٹھیک ہوں، شکریہ۔', 'myn BIL-kul theek hoon, SHUK-ree-yah', 'I am completely fine, thank you.'],
+    askHelp: ['معاف کیجیے، اسٹیشن کہاں ہے؟', 'maaf KEE-jee-yeh, IS-tay-shun ka-HAHN hy', 'Excuse me, where is the station?'],
+    thanksReply: ['آپ کی مہربانی کا بہت شکریہ۔', 'ahp kee meh-er-BAH-nee kah BAH-hut SHUK-ree-yah', 'Thank you very much for your kindness.'],
+    coreWord: ['شکریہ', 'SHUK-ree-yah', 'Thank you', 'Noun', 'Urdu pairs warm humility with clear SOV order.'],
+  }),
+  buildNewCourse({
+    id: 'persian',
+    name: 'Persian (Farsi)',
+    nativeName: 'فارسی',
+    family: 'Iranian',
+    script: 'Persian',
+    speechLang: 'fa-IR',
+    rtl: true,
+    packSizeKB: 1310,
+    greeting: 'سلام، حال شما چطور است؟',
+    greetingPhonetic: 'sa-LAAM, HAA-leh shoh-MAA cheh-TOHR ast',
+    greetingEnglish: 'Hello, how are you?',
+    summary: 'Discover gender-free Persian grammar, ezāfe rhythm, ta’ārof warmth, and poetic everyday speech.',
+    partner: 'Sara',
+    helloReply: ['خوبم، ممنون! شما چطورید؟', 'KHOO-bam, mam-NOON! shoh-MAA cheh-TOH-reed', 'I am good, thanks! How are you?'],
+    askHelp: ['ببخشید، ایستگاه کجاست؟', 'beh-bakh-SHEED, eest-GAAH koh-JAAST', 'Excuse me, where is the station?'],
+    thanksReply: ['از لطف شما سپاسگزارم.', 'az LOTF-eh shoh-MAA seh-paas-goh-ZAA-ram', 'I am grateful for your kindness.'],
+    coreWord: ['ممنون', 'mam-NOON', 'Thank you', 'Adj', 'Keep verbs at the end and link nouns with -e (ezāfe).'],
+  }),
+  buildNewCourse({
+    id: 'hebrew',
+    name: 'Hebrew',
+    nativeName: 'עברית',
+    family: 'Semitic',
+    script: 'Hebrew',
+    speechLang: 'he-IL',
+    rtl: true,
+    packSizeKB: 1300,
+    greeting: 'שלום, מה שלומך?',
+    greetingPhonetic: 'sha-LOHM, mah shloh-MEH-kha',
+    greetingEnglish: 'Hello, how are you?',
+    summary: 'Build fluency through 3-letter roots, double ha- definiteness, and modern everyday Israeli Hebrew.',
+    partner: 'Noa',
+    helloReply: ['הכול מצוין, תודה!', 'ha-KOHL meh-tsoo-YAHN, toh-DAH', 'Everything is great, thank you!'],
+    askHelp: ['סליחה, איפה התחנה?', 'slee-KHAH, EY-foh ha-ta-kha-NAH', 'Excuse me, where is the station?'],
+    thanksReply: ['תודה רבה על העזרה.', 'toh-DAH rah-BAH al ha-ez-RAH', 'Thank you very much for the help.'],
+    coreWord: ['תודה', 'toh-DAH', 'Thank you', 'Noun', 'Modern Hebrew runs cleanly on right-to-left 3-letter roots.'],
+  }),
+  buildNewCourse({
+    id: 'ukrainian',
+    name: 'Ukrainian',
+    nativeName: 'Українська',
+    family: 'Slavic',
+    script: 'Cyrillic',
+    speechLang: 'uk-UA',
+    packSizeKB: 1330,
+    greeting: 'Добрий день, як справи?',
+    greetingPhonetic: 'DOH-bry den, yahk SPRAH-vy',
+    greetingEnglish: 'Good day, how are things?',
+    summary: 'Learn melodic, crystal-clear Ukrainian Cyrillic, live vocative greetings, and 7-case flow.',
+    partner: 'Olena',
+    helloReply: ['Добре, дякую! А у вас?', 'DOH-breh, DYAH-koo-yoo', 'Well, thank you! And you?'],
+    askHelp: ['Перепрошую, де вокзал?', 'peh-reh-PROH-shoo-yoo, deh vohk-ZAHL', 'Excuse me, where is the station?'],
+    thanksReply: ['Щиро дякую за допомогу.', 'SHCHEE-roh DYAH-koo-yoo zah doh-poh-MOH-hoo', 'Sincere thanks for the help.'],
+    coreWord: ['Дякую', 'DYAH-koo-yoo', 'Thank you', 'Verb', 'Pronounce unstressed vowels cleanly and brightly.'],
+  }),
+  buildNewCourse({
+    id: 'czech',
+    name: 'Czech',
+    nativeName: 'Čeština',
+    family: 'Slavic',
+    script: 'Latin',
+    speechLang: 'cs-CZ',
+    packSizeKB: 1310,
+    greeting: 'Dobrý den, jak se máte?',
+    greetingPhonetic: 'DOH-bree den, yahk seh MAH-teh',
+    greetingEnglish: 'Good day, how are you?',
+    summary: 'Master Central Europe’s crisp Slavic language: syllable-one stress, slot-2 clitics, and aspect pairs.',
+    partner: 'Lukas',
+    helloReply: ['Mám se dobře, děkuji.', 'mahm seh DOB-zheh, DYEH-koo-yee', 'I am well, thank you.'],
+    askHelp: ['Promiňte, kde je nádraží?', 'PROH-min-teh, gdeh yeh NAH-drah-zhee', 'Excuse me, where is the station?'],
+    thanksReply: ['Velmi děkuji za vaši pomoc.', 'VEL-mee DYEH-koo-yee', 'Thank you very much for your help.'],
+    coreWord: ['Děkuji', 'DYEH-koo-yee', 'Thank you', 'Verb', 'Stress always lands on the very first syllable.'],
+  }),
+  buildNewCourse({
+    id: 'finnish',
+    name: 'Finnish',
+    nativeName: 'Suomi',
+    family: 'Uralic',
+    script: 'Latin',
+    speechLang: 'fi-FI',
+    packSizeKB: 1320,
+    greeting: 'Hyvää päivää! Mitä kuuluu?',
+    greetingPhonetic: 'HOO-vaa PY-vaa! MEE-tah KOO-loo',
+    greetingEnglish: 'Good day! How are you?',
+    summary: 'Explore gender-free Finnish, spatial case suffixes, phonetic spelling, and calm Nordic clarity.',
+    partner: 'Aino',
+    helloReply: ['Kiitos hyvää, entä sinulle?', 'KEE-tohs HOO-vaa', 'Good thank you, and you?'],
+    askHelp: ['Anteeksi, missä asema on?', 'AHN-tehk-see, MEES-sah AH-seh-mah ohn', 'Excuse me, where is the station?'],
+    thanksReply: ['Kiitos paljon avustasi.', 'KEE-tohs PAHL-yohn AH-voo-stah-see', 'Thank you very much for your help.'],
+    coreWord: ['Kiitos', 'KEE-tohs', 'Thank you', 'Noun', 'Hold doubled vowels (ii, aa) for two full beats.'],
+  }),
+  buildNewCourse({
+    id: 'romanian',
+    name: 'Romanian',
+    nativeName: 'Română',
+    family: 'Romance',
+    script: 'Latin',
+    speechLang: 'ro-RO',
+    packSizeKB: 1300,
+    greeting: 'Bună ziua! Ce mai faceți?',
+    greetingPhonetic: 'BOO-nuh ZEE-wah! cheh my FAH-chets',
+    greetingEnglish: 'Good day! How are you?',
+    summary: 'Unite Romance warmth with end-attached articles and crisp phonetic Romanian conversation.',
+    partner: 'Andrei',
+    helloReply: ['Foarte bine, mulțumesc!', 'FWAR-teh BEE-neh, mool-tsoo-MESK', 'Very well, thank you!'],
+    askHelp: ['Scuzați-mă, unde este gara?', 'skoo-ZAHT-see-muh, OON-deh YES-teh GAH-rah', 'Excuse me, where is the station?'],
+    thanksReply: ['Vă mulțumesc mult pentru ajutor.', 'vuh mool-tsoo-MESK moolt', 'Thank you very much for the help.'],
+    coreWord: ['Mulțumesc', 'mool-tsoo-MESK', 'Thank you', 'Verb', 'Notice how "ț" sounds cleanly like "ts".'],
+  }),
+];

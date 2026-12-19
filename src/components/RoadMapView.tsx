@@ -1125,7 +1125,7 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    speakPhrase(sideQuestPhrase.term, {lang: course.speechLang})
+                                    speakPhrase(sideQuestPhrase.term, {lang: course.speechLang, phonetic: sideQuestPhrase.phonetic})
                                   }
                                   aria-label="Listen to side-quest phrase"
                                   className="w-8 h-8 rounded-full bg-white shadow-xs hover:bg-sky-50 text-sky-700 flex items-center justify-center cursor-pointer"
@@ -1159,6 +1159,7 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
                                       onClick={() => {
                                         speakPhrase(sideQuestPhrase.term, {
                                           lang: course.speechLang,
+                                          phonetic: sideQuestPhrase.phonetic,
                                         });
                                         onCompleteSideQuest(sideQuestId, 15);
                                       }}

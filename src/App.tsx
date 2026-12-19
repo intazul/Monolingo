@@ -59,7 +59,6 @@ export default function App() {
   );
   const [dailyQuests, setDailyQuests] = useState<DailyQuestState>(() => loadDailyQuests());
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
-  const [lessonOrigin, setLessonOrigin] = useState<'dashboard' | 'map' | 'memory'>('map');
   const [activeLessonNumber, setActiveLessonNumber] = useState<number | null>(null);
   const [freeExploreMode, setFreeExploreMode] = useState(false);
   const [justUnlockedLesson, setJustUnlockedLesson] = useState<number | null>(null);
@@ -205,9 +204,6 @@ export default function App() {
 
   const navigateTo = useCallback(
     (view: ActiveView, lessonNum?: number) => {
-      if (view === 'lesson' && activeView !== 'lesson') {
-        setLessonOrigin(activeView);
-      }
       setActiveView(view);
       if (view === 'lesson' && typeof lessonNum === 'number') {
         setActiveLessonNumber(lessonNum);
@@ -229,7 +225,7 @@ export default function App() {
         window.scrollTo(0, 0);
       }
     },
-    [progress.activeCourseId, activeView]
+    [progress.activeCourseId]
   );
 
   useEffect(() => {
@@ -603,24 +599,22 @@ export default function App() {
               lesson={activeLesson}
               totalCourseStops={lessons.length}
               completedCourseStopsCount={completedCourseStopsCount}
+              hasPrevLesson={activeLesson.lessonNumber > 1}
               hasNextLesson={activeLesson.lessonNumber < lessons.length}
               alreadyCompleted={completedLessonIds.includes(activeLesson.id)}
               dueMemoryItems={dueMemoryItems}
               memoryVault={memoryVault}
-              backLabel={
-                lessonOrigin === 'dashboard'
-                  ? 'Dashboard'
-                  : lessonOrigin === 'memory'
-                  ? 'Memory'
-                  : 'Road Map'
-              }
-              onBack={() => navigateTo(lessonOrigin)}
+              backLabel="Dashboard"
+              onBack={() => navigateTo('dashboard')}
               onBackToRoad={() => navigateTo('map')}
               onAwardXP={handleAwardXP}
               onReviewMemory={handleReviewMemory}
               onToggleBookmark={handleToggleBookmark}
               onSaveNote={handleSaveNote}
               onCompleteLesson={handleCompleteLesson}
+              onOpenPrevLesson={() =>
+                navigateTo('lesson', Math.max(1, activeLesson.lessonNumber - 1))
+              }
               onOpenNextLesson={() => navigateTo('lesson', activeLesson.lessonNumber + 1)}
             />
           )}

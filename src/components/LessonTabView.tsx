@@ -9,13 +9,18 @@ import {
   Check,
   Clock,
   Edit3,
+  Eye,
+  EyeOff,
+  Gauge,
   HelpCircle,
   Lightbulb,
   Mic,
   MicOff,
+  Play,
   Repeat,
   RotateCcw,
   Sparkles,
+  Square,
   Star,
   Volume2,
   X,
@@ -24,26 +29,34 @@ import type {DeepLesson, DeepTeachItem} from '../data/deepLessons';
 import type {DialogueTurn, LanguageCourse, QuizQuestion} from '../types/curriculum';
 import {
   evaluatePronunciation,
+  getAudioEngineStatus,
+  getAudioPrefs,
   isSpeechRecognitionSupported,
+  playDialogueSequence,
   playFeedbackTone,
+  setAudioPrefs,
   speakPhrase,
   startVoiceRecognition,
   stopSpeaking,
+  type AudioEngineKind,
+  type AudioMode,
+  type AudioSpeed,
   type PronunciationEvaluation,
 } from '../utils/audioSpeech';
 import {
   makeMemoryEntryId,
-  previewNextInterval,
   type MemoryItemSeed,
   type MemoryRating,
   type MemoryVaultEntry,
 } from '../utils/srsMemory';
+import {LessonGrammarDrawer} from './LessonGrammarDrawer';
 
 interface LessonTabViewProps {
   course: LanguageCourse;
   lesson: DeepLesson;
   totalCourseStops: number;
   completedCourseStopsCount: number;
+  hasPrevLesson?: boolean;
   hasNextLesson: boolean;
   alreadyCompleted: boolean;
   dueMemoryItems: MemoryVaultEntry[];
@@ -56,8 +69,56 @@ interface LessonTabViewProps {
   onToggleBookmark: (item: MemoryItemSeed) => void;
   onSaveNote: (item: MemoryItemSeed, note: string) => void;
   onCompleteLesson: (lesson: DeepLesson, stars: number, timedBonusXP?: number) => void;
+  onOpenPrevLesson?: () => void;
   onOpenNextLesson: () => void;
 }
+
+type FontScale = 'md' | 'lg' | 'xl';
+
+const FONT_SCALE_KEY = 'monolingua_lesson_font_scale_v1';
+const SPEED_STEPS: AudioSpeed[] = [0.6, 0.75, 1, 1.2];
+const MODE_CYCLE: AudioMode[] = ['auto', 'offline', 'native'];
+
+const SCALE_CLASSES: Record<
+  FontScale,
+  {
+    hero: string;
+    phonetic: string;
+    translation: string;
+    body: string;
+    example: string;
+    option: string;
+    prompt: string;
+  }
+> = {
+  md: {
+    hero: 'text-[1.45rem] sm:text-[2.1rem]',
+    phonetic: 'text-xs sm:text-sm',
+    translation: 'text-[0.95rem] sm:text-lg',
+    body: 'text-xs sm:text-sm',
+    example: 'text-[13px] sm:text-[15px]',
+    option: 'text-[13px] sm:text-sm',
+    prompt: 'text-[0.98rem] sm:text-xl',
+  },
+  lg: {
+    hero: 'text-[1.65rem] sm:text-[2.35rem]',
+    phonetic: 'text-[13px] sm:text-[15px]',
+    translation: 'text-[1.05rem] sm:text-xl',
+    body: 'text-[13px] sm:text-[15px]',
+    example: 'text-[14px] sm:text-base',
+    option: 'text-[13.5px] sm:text-[15px]',
+    prompt: 'text-[1.05rem] sm:text-xl',
+  },
+  xl: {
+    hero: 'text-[1.9rem] sm:text-[2.75rem]',
+    phonetic: 'text-sm sm:text-base',
+    translation: 'text-[1.15rem] sm:text-[1.35rem]',
+    body: 'text-sm sm:text-[15px]',
+    example: 'text-[15px] sm:text-lg',
+    option: 'text-sm sm:text-base',
+    prompt: 'text-[1.15rem] sm:text-2xl',
+  },
+};
 
 type LessonSlide =
   | {kind: 'recall'; entry: MemoryVaultEntry}
@@ -77,14 +138,14 @@ const WordGlossChips: React.FC<{
 }> = ({tokens, rtl = false, max = 5}) => {
   if (!tokens || tokens.length === 0) return null;
   return (
-    <div className="flex flex-wrap gap-1" dir={rtl ? 'rtl' : 'ltr'}>
+    <div className="flex flex-wrap gap-1 max-w-full min-w-0" dir={rtl ? 'rtl' : 'ltr'}>
       {tokens.slice(0, max).map((tok, i) => (
         <span
           key={`${tok.w}-${i}`}
-          className="inline-flex items-baseline gap-1 px-2 py-0.5 rounded-lg text-[10px] sm:text-[11px] leading-tight bg-white/95 text-slate-800 shadow-[0_1px_3px_rgba(15,23,42,0.06)]"
+          className="inline-flex flex-wrap items-baseline gap-x-1 max-w-full px-2 py-0.5 rounded-lg text-[11px] leading-tight bg-white text-slate-900 ring-1 ring-slate-900/[0.06] break-words [overflow-wrap:anywhere]"
         >
-          <span className="font-semibold">{tok.w}</span>
-          <span className="text-slate-500" dir="ltr">
+          <span className="font-semibold break-words [overflow-wrap:anywhere]">{tok.w}</span>
+          <span className="text-slate-500 break-words [overflow-wrap:anywhere]" dir="ltr">
             = {tok.m}
           </span>
         </span>
@@ -129,6 +190,7 @@ function buildQuickCheckQuestion(
     id: `${lesson.id}-check-${idx}`,
     type: isListeningCheck ? 'listening' : 'choice',
     audioText: isListeningCheck ? item.term : undefined,
+    audioPhonetic: isListeningCheck ? item.phonetic : undefined,
     prompt: isListeningCheck
       ? `Listen closely and choose the meaning of "${item.term}":`
       : `Quick Check: What does "${item.term}" mean?`,
@@ -153,11 +215,23 @@ function teachItemToSeed(item: DeepTeachItem, lessonNumber: number): MemoryItemS
   };
 }
 
+function loadInitialFontScale(): FontScale {
+  if (typeof window === 'undefined') return 'lg';
+  try {
+    const raw = window.localStorage.getItem(FONT_SCALE_KEY);
+    if (raw === 'md' || raw === 'lg' || raw === 'xl') return raw;
+  } catch {
+    // ignore
+  }
+  return 'lg';
+}
+
 export const LessonTabView: React.FC<LessonTabViewProps> = ({
   course,
   lesson,
   totalCourseStops,
   completedCourseStopsCount,
+  hasPrevLesson = false,
   hasNextLesson,
   alreadyCompleted,
   dueMemoryItems,
@@ -170,6 +244,7 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
   onToggleBookmark,
   onSaveNote,
   onCompleteLesson,
+  onOpenPrevLesson,
   onOpenNextLesson,
 }) => {
   const handleGoBack = onBack ?? onBackToRoad;
@@ -242,8 +317,17 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
 
   const [recallRevealed, setRecallRevealed] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [activeEngine, setActiveEngine] = useState<AudioEngineKind | null>(null);
   const [echoActive, setEchoActive] = useState(false);
   const echoTimerRef = useRef<number | null>(null);
+  const stopDlgSeqRef = useRef<(() => void) | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [playingDlgIdx, setPlayingDlgIdx] = useState<number | null>(null);
+
+  const [fontScale, setFontScale] = useState<FontScale>(() => loadInitialFontScale());
+  const [showPhonetics, setShowPhonetics] = useState(true);
+  const [audioPrefs, setAudioPrefsState] = useState(() => getAudioPrefs());
+  const [grammarDrawerOpen, setGrammarDrawerOpen] = useState(false);
 
   const [revisionPage, setRevisionPage] = useState<0 | 1>(0);
   const [revisionIndex, setRevisionIndex] = useState(0);
@@ -263,15 +347,45 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
   const [secondsLeft, setSecondsLeft] = useState(25);
   const [earnedStars, setEarnedStars] = useState(3);
   const completedEmittedRef = useRef(false);
+  const reviewedRecallIdsRef = useRef<Set<string>>(new Set());
 
-  // Personal mnemonic note drawer inside teach slide
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
-
-  // Keyboard shortcuts popover
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const micSupported = useMemo(() => isSpeechRecognitionSupported(), []);
+  const engineStatus = useMemo(
+    () => getAudioEngineStatus(course.speechLang),
+    [course.speechLang]
+  );
+  const sc = SCALE_CLASSES[fontScale];
+
+  const cycleFontScale = () => {
+    const order: FontScale[] = ['md', 'lg', 'xl'];
+    const next = order[(order.indexOf(fontScale) + 1) % order.length];
+    setFontScale(next);
+    try {
+      window.localStorage.setItem(FONT_SCALE_KEY, next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const cycleSpeed = () => {
+    const idx = SPEED_STEPS.indexOf(audioPrefs.speed);
+    const nextSpeed = SPEED_STEPS[(idx + 1) % SPEED_STEPS.length];
+    setAudioPrefsState(setAudioPrefs({speed: nextSpeed}));
+  };
+
+  const cycleAudioMode = () => {
+    const idx = MODE_CYCLE.indexOf(audioPrefs.mode);
+    const nextMode = MODE_CYCLE[(idx + 1) % MODE_CYCLE.length];
+    setAudioPrefsState(setAudioPrefs({mode: nextMode}));
+  };
+
+  const toggleLoopPref = () => {
+    setAudioPrefsState(setAudioPrefs({loop: !audioPrefs.loop}));
+  };
 
   const clearEchoTimer = () => {
     if (echoTimerRef.current !== null) {
@@ -281,9 +395,17 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
     setEchoActive(false);
   };
 
-  useEffect(() => {
+  const stopAllAudio = useCallback(() => {
+    stopDlgSeqRef.current?.();
+    stopDlgSeqRef.current = null;
+    setPlayingDlgIdx(null);
     stopSpeaking();
     clearEchoTimer();
+    setSpeakingId(null);
+  }, []);
+
+  useEffect(() => {
+    stopAllAudio();
     stopRecRef.current?.();
     setSlideIndex(0);
     setSlideDirection('forward');
@@ -291,7 +413,6 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
     setMissedQuestions([]);
     setRecoveryIdx(0);
     setRecallRevealed(false);
-    setSpeakingId(null);
     setRevisionPage(0);
     setRevisionIndex(0);
     setListening(false);
@@ -308,16 +429,21 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
     setEarnedStars(3);
     setNoteOpen(false);
     setNoteDraft('');
+    setGrammarDrawerOpen(false);
     completedEmittedRef.current = false;
-  }, [lesson.id]);
+    reviewedRecallIdsRef.current = new Set();
+  }, [lesson.id, stopAllAudio]);
+
+  useEffect(() => {
+    stageRef.current?.scrollTo({top: 0});
+  }, [slideIndex, recoveryIdx, inRecoveryMode, lesson.id]);
 
   useEffect(() => {
     return () => {
-      stopSpeaking();
-      clearEchoTimer();
+      stopAllAudio();
       stopRecRef.current?.();
     };
-  }, []);
+  }, [stopAllAudio]);
 
   const currentSlide: LessonSlide = inRecoveryMode
     ? {kind: 'recovery'}
@@ -327,7 +453,6 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
     ? 95
     : Math.round(((slideIndex + 1) / baseSlides.length) * 100);
 
-  // Live overall language completion % (includes fractional progress of current stop if not yet completed)
   const overallStats = useMemo(() => {
     const safeTotal = Math.max(1, totalCourseStops);
     const doneNow = completedCourseStopsCount;
@@ -339,7 +464,7 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
     const pct = Math.min(100, (effectiveDone / safeTotal) * 100);
     const exactCompletedPct = Math.min(100, (doneNow / safeTotal) * 100);
     return {
-      pctText: pct > 0 && pct < 1 ? pct.toFixed(1) : pct.toFixed(1),
+      pctText: pct.toFixed(1),
       exactText: exactCompletedPct.toFixed(1),
       pctNumber: pct,
       doneNow,
@@ -355,48 +480,89 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
   ]);
 
   const triggerSpeak = useCallback(
-    (text: string, key: string, slowOverride?: boolean) => {
+    (
+      text: string,
+      key: string,
+      opts?: {slow?: boolean; phonetic?: string; loop?: boolean}
+    ) => {
+      stopDlgSeqRef.current?.();
+      stopDlgSeqRef.current = null;
+      setPlayingDlgIdx(null);
       clearEchoTimer();
+      const slow = opts?.slow ?? false;
       speakPhrase(text, {
         lang: course.speechLang,
-        slow: slowOverride ?? false,
+        phonetic: opts?.phonetic,
+        slow,
+        rate: slow ? 0.66 : audioPrefs.speed,
+        mode: audioPrefs.mode,
+        loop: opts?.loop ?? false,
+        onEngine: (eng) => setActiveEngine(eng),
         onStart: () => setSpeakingId(key),
         onEnd: () => setSpeakingId(null),
       });
     },
-    [course.speechLang]
+    [course.speechLang, audioPrefs.speed, audioPrefs.mode]
   );
 
-  // Echo Shadowing Loop: plays 1.0x -> 1.2s pause -> 0.72x slow so learner echoes along
   const triggerEchoShadow = useCallback(
-    (text: string, key: string) => {
-      clearEchoTimer();
-      stopSpeaking();
+    (text: string, key: string, phonetic?: string) => {
+      stopAllAudio();
       setEchoActive(true);
       speakPhrase(text, {
         lang: course.speechLang,
-        rate: 1,
+        phonetic,
+        rate: audioPrefs.speed,
+        mode: audioPrefs.mode,
+        onEngine: (eng) => setActiveEngine(eng),
         onStart: () => setSpeakingId(key),
         onEnd: () => {
           setSpeakingId(null);
           echoTimerRef.current = window.setTimeout(() => {
             speakPhrase(text, {
               lang: course.speechLang,
-              rate: 0.72,
+              phonetic,
+              rate: 0.66,
+              mode: audioPrefs.mode,
+              onEngine: (eng) => setActiveEngine(eng),
               onStart: () => setSpeakingId(`${key}-slow`),
               onEnd: () => {
                 setSpeakingId(null);
                 setEchoActive(false);
               },
             });
-          }, 1150);
+          }, 1100);
         },
       });
     },
-    [course.speechLang]
+    [course.speechLang, audioPrefs.speed, audioPrefs.mode, stopAllAudio]
   );
 
-  // Countdown timer for Timed Checkpoint Challenge slides
+  const handlePlayAllDialogue = useCallback(
+    (turns: DialogueTurn[]) => {
+      if (playingDlgIdx !== null) {
+        stopAllAudio();
+        return;
+      }
+      stopAllAudio();
+      stopDlgSeqRef.current = playDialogueSequence(
+        turns.map((t) => ({text: t.native, phonetic: t.phonetic})),
+        {
+          lang: course.speechLang,
+          rate: audioPrefs.speed,
+          mode: audioPrefs.mode,
+          onEngine: (eng) => setActiveEngine(eng),
+          onTurnChange: (idx) => setPlayingDlgIdx(idx),
+          onDone: () => {
+            setPlayingDlgIdx(null);
+            stopDlgSeqRef.current = null;
+          },
+        }
+      );
+    },
+    [playingDlgIdx, stopAllAudio, course.speechLang, audioPrefs.speed, audioPrefs.mode]
+  );
+
   useEffect(() => {
     if (!timedChallenge) return;
     if (currentSlide.kind !== 'quiz' && currentSlide.kind !== 'check') return;
@@ -446,8 +612,7 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
 
   const goToSlide = useCallback(
     (nextIdx: number) => {
-      stopSpeaking();
-      clearEchoTimer();
+      stopAllAudio();
       stopRecRef.current?.();
       setListening(false);
       setRecallRevealed(false);
@@ -472,11 +637,11 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
       }
       setSlideIndex(bounded);
     },
-    [baseSlides, slideIndex, inRecoveryMode, missedQuestions.length, finalizeLesson]
+    [baseSlides, slideIndex, inRecoveryMode, missedQuestions.length, finalizeLesson, stopAllAudio]
   );
 
   const handleAdvanceRecovery = useCallback(() => {
-    stopSpeaking();
+    stopAllAudio();
     setSelectedOption(null);
     setEliminatedOptions([]);
     setSlideDirection('forward');
@@ -488,7 +653,7 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
       finalizeLesson();
       setSlideIndex(baseSlides.length - 1);
     }
-  }, [recoveryIdx, missedQuestions.length, finalizeLesson, baseSlides.length]);
+  }, [recoveryIdx, missedQuestions.length, finalizeLesson, baseSlides.length, stopAllAudio]);
 
   const handleToggleMic = (expectedPhrase: string) => {
     if (listening) {
@@ -515,14 +680,12 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
     });
   };
 
-  const handleRecallGrade = (entryId: string, rating: MemoryRating) => {
-    onReviewMemory(entryId, rating);
-    if (rating === 'again') {
-      playFeedbackTone('retry');
-    } else {
-      const xp = rating === 'easy' ? 7 : rating === 'good' ? 5 : 3;
-      onAwardXP(xp);
-      setSessionXP((prev) => prev + xp);
+  const handleAdvanceRecall = (entryId: string) => {
+    if (!reviewedRecallIdsRef.current.has(entryId)) {
+      reviewedRecallIdsRef.current.add(entryId);
+      onReviewMemory(entryId, 'good');
+      onAwardXP(5);
+      setSessionXP((prev) => prev + 5);
       playFeedbackTone('success');
     }
     goToSlide(slideIndex + 1);
@@ -571,16 +734,21 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
       ? missedQuestions[recoveryIdx] ?? null
       : null;
 
-  // Keyboard shortcuts: 1-4 answer/SM-2 grade, R audio, H 50/50 hint, B bookmark, ? shortcuts, Enter continue
   const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyHandlerRef.current = (e: KeyboardEvent) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || grammarDrawerOpen) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
     if (e.key === '?') {
       e.preventDefault();
       setShortcutsOpen((v) => !v);
+      return;
+    }
+
+    if (e.key === 'g' || e.key === 'G') {
+      e.preventDefault();
+      setGrammarDrawerOpen((v) => !v);
       return;
     }
 
@@ -598,16 +766,28 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
 
     if (e.key === 'r' || e.key === 'R') {
       if (currentSlide.kind === 'recall') {
-        triggerSpeak(currentSlide.entry.term, 'recall-key');
+        triggerSpeak(currentSlide.entry.term, 'recall-key', {
+          phonetic: currentSlide.entry.phonetic,
+        });
       } else if (currentSlide.kind === 'teach') {
-        triggerSpeak(currentSlide.item.term, 'teach-key');
+        triggerSpeak(currentSlide.item.term, 'teach-key', {
+          phonetic: currentSlide.item.phonetic,
+        });
+      } else if (currentSlide.kind === 'grammar') {
+        triggerSpeak(lesson.grammarPatternExample, 'gram-key', {
+          phonetic: lesson.grammarPatternPhonetic,
+        });
       } else if (currentSlide.kind === 'revision') {
         const item = lesson.teachItems[revisionIndex] ?? lesson.teachItems[0];
-        if (item) triggerSpeak(item.term, 'rev-key');
+        if (item) triggerSpeak(item.term, 'rev-key', {phonetic: item.phonetic});
       } else if (activeQuestion?.audioText) {
-        triggerSpeak(activeQuestion.audioText, 'q-key');
+        triggerSpeak(activeQuestion.audioText, 'q-key', {
+          phonetic: activeQuestion.audioPhonetic,
+        });
       } else if (currentSlide.kind === 'dialogue' && currentSlide.turns[0]) {
-        triggerSpeak(currentSlide.turns[0].native, 'dlg-key');
+        triggerSpeak(currentSlide.turns[0].native, 'dlg-key', {
+          phonetic: currentSlide.turns[0].phonetic,
+        });
       }
       return;
     }
@@ -624,19 +804,9 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
       return;
     }
 
-    if (
-      currentSlide.kind === 'recall' &&
-      recallRevealed &&
-      ['1', '2', '3', '4'].includes(e.key)
-    ) {
+    if (e.key === 'ArrowLeft' && !inRecoveryMode && slideIndex > 0) {
       e.preventDefault();
-      const map: Record<string, MemoryRating> = {
-        '1': 'again',
-        '2': 'hard',
-        '3': 'good',
-        '4': 'easy',
-      };
-      handleRecallGrade(currentSlide.entry.id, map[e.key]);
+      goToSlide(slideIndex - 1);
       return;
     }
 
@@ -653,10 +823,14 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
       return;
     }
 
-    if (e.key === 'Enter') {
-      if (currentSlide.kind === 'recall' && !recallRevealed) {
+    if (e.key === 'Enter' || e.key === 'ArrowRight') {
+      if (currentSlide.kind === 'recall') {
         e.preventDefault();
-        setRecallRevealed(true);
+        if (!recallRevealed && e.key === 'Enter') {
+          setRecallRevealed(true);
+        } else {
+          handleAdvanceRecall(currentSlide.entry.id);
+        }
       } else if (
         currentSlide.kind === 'grammar' ||
         currentSlide.kind === 'revision' ||
@@ -674,7 +848,7 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
       ) {
         e.preventDefault();
         goToSlide(slideIndex + 1);
-      } else if (currentSlide.kind === 'complete') {
+      } else if (currentSlide.kind === 'complete' && e.key === 'Enter') {
         e.preventDefault();
         if (hasNextLesson) onOpenNextLesson();
         else onBackToRoad();
@@ -699,121 +873,185 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
   const slideAnimClass =
     slideDirection === 'back' ? 'animate-slide-backward' : 'animate-slide-forward';
 
+  const modeLabel =
+    audioPrefs.mode === 'offline'
+      ? 'Offline Synth'
+      : audioPrefs.mode === 'native'
+      ? 'Device Voice'
+      : activeEngine === 'cache'
+      ? 'Cached'
+      : activeEngine === 'synth'
+      ? 'Offline Synth'
+      : activeEngine === 'voice'
+      ? 'Local Voice'
+      : 'Auto Audio';
+
   return (
     <div
-      className="h-[100dvh] w-full overflow-hidden flex flex-col text-slate-900 select-none"
+      className="h-full w-full overflow-hidden flex flex-col text-slate-900 select-none"
       style={{
         backgroundImage:
-          'radial-gradient(circle at 12% 16%, rgba(56,189,248,0.16), transparent 44%), radial-gradient(circle at 86% 22%, rgba(251,191,36,0.13), transparent 44%), radial-gradient(circle at 50% 88%, rgba(16,185,129,0.12), transparent 50%), linear-gradient(180deg, #F8FAFC 0%, #FFFFFF 100%)',
+          'radial-gradient(circle at 12% 14%, rgba(16,185,129,0.10), transparent 44%), radial-gradient(circle at 88% 18%, rgba(14,165,233,0.10), transparent 46%), linear-gradient(180deg, #F6F8FC 0%, #FFFFFF 100%)',
       }}
     >
-      {/* Compact Frosted Top Lesson Bar with Overall Language Completion % */}
-      <div className="shrink-0 bg-white/90 backdrop-blur-2xl ring-1 ring-slate-900/[0.05] shadow-[0_4px_18px_rgba(15,23,42,0.04)]">
-        <div className="max-w-5xl mx-auto px-3 sm:px-6 h-12 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
+      {/* Elevated Studio Lesson Header */}
+      <div className="shrink-0 bg-white/95 backdrop-blur-xl ring-1 ring-slate-900/[0.06] shadow-[0_2px_12px_rgba(15,23,42,0.03)]">
+        <div className="max-w-6xl mx-auto px-2.5 sm:px-6 py-1.5 sm:py-0 sm:h-12 flex items-center justify-between gap-2 min-w-0">
+          {/* Left: Back + Title */}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={handleGoBack}
               title={`Back to ${backLabel} (Esc)`}
-              className="group inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-slate-100/90 hover:bg-emerald-50 text-[11px] font-semibold text-slate-700 hover:text-emerald-800 min-h-[32px] shrink-0 cursor-pointer whitespace-nowrap"
+              className="group inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 min-h-[34px] min-w-[34px] justify-center shrink-0 cursor-pointer whitespace-nowrap"
             >
-              <ArrowLeft className="w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-x-0.5" />
-              <span className="sm:hidden">Back</span>
+              <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
               <span className="hidden sm:inline">{backLabel}</span>
             </button>
 
-            <div className="min-w-0">
-              <div className="text-[10px] font-mono text-slate-500 truncate tabular-nums leading-tight">
-                Stop {lesson.lessonNumber}/{overallStats.safeTotal} ·{' '}
-                {inRecoveryMode
-                  ? `Recovery ${recoveryIdx + 1}/${missedQuestions.length}`
-                  : `Slide ${slideIndex + 1}/${baseSlides.length}`}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-mono text-slate-500 tabular-nums leading-tight min-w-0">
+                <span className="whitespace-nowrap shrink-0">
+                  {lesson.lessonNumber}/{overallStats.safeTotal}
+                </span>
+                <span className="text-slate-300 shrink-0">·</span>
+                <span className="whitespace-nowrap font-semibold text-emerald-700 shrink-0">
+                  {overallStats.pctText}%
+                </span>
+                <span className="hidden sm:inline truncate text-slate-500">
+                  {course.name.split(' ')[0]}
+                </span>
               </div>
-              <div className="font-display text-xs sm:text-sm font-bold text-slate-900 truncate leading-tight">
+              <div className="font-display text-[13px] sm:text-base font-bold text-slate-950 truncate leading-tight">
                 {lesson.title}
               </div>
             </div>
           </div>
 
-          {/* Center-Right: Overall Language Completion % Indicator */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <div
-              className="flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-50/90 text-emerald-800 shadow-[0_1px_4px_rgba(16,185,129,0.12)]"
-              title={`Overall ${course.name} mastery: ${overallStats.doneNow} of ${overallStats.safeTotal} stops completed`}
+          {/* Right: Helpful Live Lesson Controls */}
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setGrammarDrawerOpen(true)}
+              title="Open full Grammar Atlas (G)"
+              aria-label="Open full Grammar Atlas"
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold min-h-[38px] min-w-[38px] cursor-pointer whitespace-nowrap"
             >
-              <span className="text-[11px] font-mono font-bold tabular-nums whitespace-nowrap">
-                {overallStats.pctText}% {course.name.split(' ')[0]}
-              </span>
-              <div className="hidden sm:block w-14 h-1.5 rounded-full bg-emerald-200/80 overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-emerald-500 to-teal-600 transition-all duration-500"
-                  style={{width: `${Math.max(2, overallStats.pctNumber)}%`}}
-                />
-              </div>
-            </div>
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">Grammar</span>
+            </button>
 
-            <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gradient-to-r from-amber-50 to-orange-50 text-[11px] font-mono font-bold tabular-nums text-amber-700 shrink-0 whitespace-nowrap">
-              <Sparkles className="w-3 h-3 text-amber-500 fill-amber-400" />
+            <button
+              type="button"
+              onClick={cycleFontScale}
+              title="Adjust lesson font size"
+              aria-label="Adjust lesson font size"
+              className="px-2.5 sm:px-3 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-mono font-bold min-h-[38px] min-w-[38px] cursor-pointer whitespace-nowrap"
+            >
+              {fontScale === 'md' ? 'A' : fontScale === 'lg' ? 'A+' : 'A++'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowPhonetics((v) => !v)}
+              title={showPhonetics ? 'Hide pronunciation guide' : 'Show pronunciation guide'}
+              aria-label={showPhonetics ? 'Hide pronunciation guide' : 'Show pronunciation guide'}
+              className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-2 rounded-full text-xs font-semibold min-h-[38px] cursor-pointer ${
+                showPhonetics
+                  ? 'bg-sky-50 text-sky-900 hover:bg-sky-100'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {showPhonetics ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={cycleSpeed}
+              title="Change offline audio speed"
+              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-mono font-bold min-h-[38px] cursor-pointer tabular-nums"
+            >
+              <Gauge className="w-3.5 h-3.5" />
+              <span>{audioPrefs.speed}x</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={cycleAudioMode}
+              title={`Audio engine: ${engineStatus.detail}. Tap to switch Auto / Offline Synth / Device Voice.`}
+              className={`hidden lg:inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-mono font-semibold min-h-[38px] cursor-pointer whitespace-nowrap ${
+                audioPrefs.mode === 'offline'
+                  ? 'bg-slate-950 text-white'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              }`}
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>{modeLabel}</span>
+            </button>
+
+            <span className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-full bg-amber-50 text-[11px] sm:text-xs font-mono font-bold tabular-nums text-amber-800 whitespace-nowrap min-h-[34px]">
+              <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-600 fill-amber-400 shrink-0" />
               <span>+{sessionXP}</span>
-            </div>
+            </span>
 
             <button
               type="button"
               onClick={() => setShortcutsOpen((v) => !v)}
               aria-label="Keyboard shortcuts"
               title="Keyboard shortcuts (?)"
-              className="hidden sm:flex w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 items-center justify-center cursor-pointer shrink-0"
+              className="hidden md:flex w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 items-center justify-center cursor-pointer shrink-0"
             >
-              <HelpCircle className="w-3.5 h-3.5" />
+              <HelpCircle className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Lesson Progress Track */}
-        <div className="w-full h-1 bg-slate-100/90">
+        {/* Crisp Progress Track */}
+        <div className="w-full h-1 bg-slate-100">
           <div
-            className="h-full bg-gradient-to-r from-emerald-500 via-teal-400 to-sky-500 transition-all duration-300"
+            className="h-full bg-gradient-to-r from-emerald-500 via-teal-500 to-sky-500 transition-all duration-300"
             style={{width: `${progressPct}%`}}
           />
         </div>
       </div>
 
-      {/* Shortcuts Popover */}
+      {/* Shortcuts Dialog */}
       {shortcutsOpen && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/25 backdrop-blur-xs flex items-center justify-center p-4 animate-backdrop-in"
+          className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-xs flex items-center justify-center p-4 animate-backdrop-in"
           onClick={() => setShortcutsOpen(false)}
         >
           <div
-            className="w-full max-w-sm rounded-3xl bg-white shadow-2xl p-5 space-y-3 animate-modal-in"
+            className="w-full max-w-md rounded-3xl bg-white shadow-2xl ring-1 ring-slate-900/[0.06] p-6 space-y-4 animate-modal-in"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-base font-bold text-slate-900">
+              <h3 className="font-display text-xl font-bold text-slate-950">
                 Lesson Shortcuts
               </h3>
               <button
                 type="button"
                 onClick={() => setShortcutsOpen(false)}
-                className="group w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 cursor-pointer"
+                className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700 cursor-pointer"
               >
-                <X className="w-3.5 h-3.5 transition-transform duration-200 group-hover:rotate-90" />
+                <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="grid grid-cols-2 gap-2.5 text-sm">
               {[
-                ['1 – 4', 'Pick answer / SM-2 grade'],
-                ['Enter', 'Reveal / Next slide'],
-                ['R', 'Play pronunciation audio'],
-                ['H', 'Use 50/50 smart hint'],
-                ['B', 'Pin word to Memory Vault'],
-                ['Esc', 'Back / Close dialog'],
+                ['1 – 4', 'Choose quiz answer'],
+                ['← / →', 'Previous / Next slide'],
+                ['Enter', 'Reveal / Continue'],
+                ['R', 'Play offline audio'],
+                ['G', 'Open Grammar Atlas'],
+                ['H', '50/50 smart hint'],
+                ['B', 'Pin to Memory Vault'],
               ].map(([k, desc]) => (
-                <div key={k} className="p-2 rounded-xl bg-slate-50 flex items-center gap-2">
-                  <kbd className="px-1.5 py-0.5 rounded bg-white shadow-xs font-mono text-[10px] font-bold text-slate-800 shrink-0">
+                <div key={k} className="p-3 rounded-2xl bg-slate-50 flex items-center gap-2.5">
+                  <kbd className="px-2 py-1 rounded-lg bg-white ring-1 ring-slate-900/[0.08] font-mono text-xs font-bold text-slate-900 shrink-0">
                     {k}
                   </kbd>
-                  <span className="text-slate-600 text-[11px] leading-tight">{desc}</span>
+                  <span className="text-slate-700 text-xs leading-snug">{desc}</span>
                 </div>
               ))}
             </div>
@@ -821,49 +1059,64 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
         </div>
       )}
 
-      {/* STRICT ZERO-VERTICAL-SCROLL CENTERED SLIDE STAGE */}
-      <div className="flex-1 min-h-0 flex items-center justify-center px-3 sm:px-6 py-2 sm:py-3 overflow-hidden">
-        {/* SLIDE 1: 4-TIER SM-2 MEMORY RECALL */}
+      {/* COMPACT SCROLL-SAFE CENTERED SLIDE STAGE */}
+      <div
+        ref={stageRef}
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain px-2.5 sm:px-5 py-2 sm:py-3.5 flex flex-col"
+      >
+        <div className="w-full flex flex-col items-center my-auto pb-1">
+        {/* SLIDE 1: MEMORY WARM-UP (Previous / Next — no Easy/Hard rating clutter) */}
         {currentSlide.kind === 'recall' && (
           <div
             key={slideAnimKey}
-            className={`w-full max-w-xl max-h-full bg-white/95 backdrop-blur-2xl ring-1 ring-slate-900/[0.05] rounded-[28px] shadow-[0_24px_64px_-16px_rgba(15,23,42,0.10)] p-4 sm:p-6 space-y-3 ${slideAnimClass}`}
+            className={`w-full max-w-2xl bg-white ring-1 ring-slate-900/[0.06] rounded-[22px] sm:rounded-[26px] shadow-[0_16px_40px_-16px_rgba(15,23,42,0.10)] p-4 sm:p-6 space-y-3 sm:space-y-4 ${slideAnimClass}`}
           >
-            <div className="flex items-center justify-between text-[11px] font-mono">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-sky-700">
-                <Brain className="w-3.5 h-3.5" />
-                SM-2 Memory Warm-Up
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs font-mono">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-sky-800 whitespace-nowrap">
+                <Brain className="w-3.5 h-3.5 shrink-0" />
+                Quick Recall Review
               </span>
-              <span className="text-slate-500 tabular-nums">
-                Stop {currentSlide.entry.lessonNumber} · Strength {currentSlide.entry.strength}%
+              <span className="text-slate-500 tabular-nums whitespace-nowrap">
+                Stop {currentSlide.entry.lessonNumber}
               </span>
             </div>
 
-            <div className="text-center py-1">
+            <div className="text-center py-1 space-y-1 min-w-0">
               <div
-                className="font-display text-2xl sm:text-3xl font-bold text-slate-900 leading-tight"
+                className={`font-display ${sc.hero} font-bold text-slate-950 leading-tight break-words [overflow-wrap:anywhere]`}
                 dir={course.rtl ? 'rtl' : 'ltr'}
               >
                 {currentSlide.entry.term}
               </div>
-              <div className="text-xs font-mono text-sky-700 mt-0.5">
-                /{currentSlide.entry.phonetic}/
-              </div>
+              {showPhonetics && (
+                <div className={`${sc.phonetic} font-mono text-sky-800 break-words [overflow-wrap:anywhere]`}>
+                  /{currentSlide.entry.phonetic}/
+                </div>
+              )}
             </div>
 
-            <div className="flex justify-center gap-2">
+            <div className="flex flex-wrap justify-center gap-2">
               <button
                 type="button"
-                onClick={() => triggerSpeak(currentSlide.entry.term, 'recall-fast')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-sky-500 to-sky-600 hover:from-sky-600 hover:to-sky-700 text-white text-xs font-semibold cursor-pointer min-h-[34px] shadow-xs"
+                onClick={() =>
+                  triggerSpeak(currentSlide.entry.term, 'recall-fast', {
+                    phonetic: currentSlide.entry.phonetic,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-slate-950 hover:bg-sky-700 text-white text-xs sm:text-sm font-semibold cursor-pointer min-h-[36px]"
               >
                 <Volume2 className="w-3.5 h-3.5" />
-                <span>{speakingId === 'recall-fast' ? 'Speaking…' : 'Listen'}</span>
+                <span>{speakingId === 'recall-fast' ? 'Playing…' : 'Listen'}</span>
               </button>
               <button
                 type="button"
-                onClick={() => triggerSpeak(currentSlide.entry.term, 'recall-slow', true)}
-                className="px-3 py-1.5 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-semibold cursor-pointer min-h-[34px]"
+                onClick={() =>
+                  triggerSpeak(currentSlide.entry.term, 'recall-slow', {
+                    slow: true,
+                    phonetic: currentSlide.entry.phonetic,
+                  })
+                }
+                className="px-3.5 py-1.5 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-900 text-xs sm:text-sm font-semibold cursor-pointer min-h-[36px]"
               >
                 0.7x Slow
               </button>
@@ -873,159 +1126,208 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
               <button
                 type="button"
                 onClick={() => setRecallRevealed(true)}
-                className="w-full py-2.5 rounded-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white text-xs sm:text-sm font-semibold cursor-pointer min-h-[38px] shadow-sm"
+                className="w-full py-2.5 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-900 ring-1 ring-sky-900/[0.08] text-sm font-semibold cursor-pointer min-h-[40px]"
               >
-                Reveal Meaning (Enter)
+                Reveal Meaning
               </button>
             ) : (
-              <div className="space-y-2.5 animate-card-flip">
-                <div className="p-3 rounded-2xl bg-gradient-to-br from-slate-50 to-emerald-50/50 space-y-1">
-                  <div className="text-base sm:text-lg font-bold text-emerald-700">
-                    {currentSlide.entry.translation}
-                  </div>
-                  <div className="text-xs text-slate-700 line-clamp-1">
-                    {currentSlide.entry.exampleNative}
-                  </div>
-                  <div className="text-[11px] text-slate-500 line-clamp-1">
-                    {currentSlide.entry.exampleEnglish}
-                  </div>
-                  {currentSlide.entry.personalNote && (
-                    <div className="text-[11px] text-sky-700 font-medium">
-                      Note: {currentSlide.entry.personalNote}
-                    </div>
-                  )}
+              <div className="p-3 sm:p-4 rounded-2xl bg-slate-50 ring-1 ring-slate-900/[0.05] space-y-1 min-w-0 animate-card-flip">
+                <div className={`${sc.translation} font-bold text-emerald-800 break-words [overflow-wrap:anywhere]`}>
+                  {currentSlide.entry.translation}
                 </div>
-
-                <div className="grid grid-cols-4 gap-1.5">
-                  {(
-                    [
-                      {r: 'again', label: '1 Again', cls: 'bg-rose-50 hover:bg-rose-100 text-rose-700'},
-                      {r: 'hard', label: '2 Hard', cls: 'bg-amber-50 hover:bg-amber-100 text-amber-800'},
-                      {r: 'good', label: '3 Good', cls: 'bg-emerald-600 hover:bg-emerald-700 text-white'},
-                      {r: 'easy', label: '4 Easy', cls: 'bg-sky-600 hover:bg-sky-700 text-white'},
-                    ] as const
-                  ).map((b) => (
-                    <button
-                      key={b.r}
-                      type="button"
-                      onClick={() => handleRecallGrade(currentSlide.entry.id, b.r)}
-                      className={`py-2 px-2 rounded-2xl text-center transition-colors cursor-pointer ${b.cls}`}
-                    >
-                      <div className="text-[11px] font-bold leading-tight">{b.label}</div>
-                      <div className="text-[10px] font-mono opacity-80 tabular-nums">
-                        {previewNextInterval(currentSlide.entry, b.r)}
-                      </div>
-                    </button>
-                  ))}
+                <div className={`${sc.example} text-slate-800 break-words [overflow-wrap:anywhere]`} dir={course.rtl ? 'rtl' : 'ltr'}>
+                  {currentSlide.entry.exampleNative}
+                </div>
+                <div className="text-xs sm:text-sm text-slate-600 break-words [overflow-wrap:anywhere]">
+                  {currentSlide.entry.exampleEnglish}
                 </div>
               </div>
             )}
+
+            <div className="flex items-center justify-between gap-2.5 pt-0.5">
+              <button
+                type="button"
+                disabled={slideIndex === 0}
+                onClick={() => goToSlide(slideIndex - 1)}
+                className={`group inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs sm:text-sm font-semibold min-h-[38px] ${
+                  slideIndex === 0
+                    ? 'bg-slate-50 text-slate-300 cursor-not-allowed'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer'
+                }`}
+              >
+                <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
+                <span>Previous</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAdvanceRecall(currentSlide.entry.id)}
+                className="group inline-flex items-center gap-1.5 px-5 sm:px-6 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold min-h-[38px] cursor-pointer"
+              >
+                <span>Next</span>
+                <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+              </button>
+            </div>
           </div>
         )}
 
-        {/* SLIDE 2: GRAMMAR BRIEFING */}
+        {/* SLIDE 2: INTEGRATED GRAMMAR BRIEFING */}
         {currentSlide.kind === 'grammar' && (
           <div
             key={slideAnimKey}
-            className={`w-full max-w-2xl max-h-full bg-white/95 backdrop-blur-2xl ring-1 ring-slate-900/[0.05] rounded-[28px] shadow-[0_24px_64px_-16px_rgba(15,23,42,0.10)] p-5 sm:p-6 space-y-3.5 ${slideAnimClass}`}
+            className={`w-full max-w-3xl bg-white ring-1 ring-slate-900/[0.06] rounded-[22px] sm:rounded-[26px] shadow-[0_16px_40px_-16px_rgba(15,23,42,0.10)] p-3.5 sm:p-6 space-y-2.5 sm:space-y-3.5 ${slideAnimClass}`}
           >
-            <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 truncate">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] sm:text-xs font-mono">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800 min-w-0">
                 <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                {lesson.lessonKind === 'capstone'
-                  ? `${lesson.level} Graduation Exam · ${lesson.exercises.length} Tests`
-                  : lesson.lessonKind === 'checkpoint'
-                  ? `Chapter ${lesson.unitNumber} Checkpoint · ${lesson.exercises.length} Tests`
-                  : lesson.lessonKind === 'revision'
-                  ? `Chapter ${lesson.unitNumber} Revision · ${lesson.teachItems.length} Items`
-                  : `Chapter ${lesson.unitNumber} · ${lesson.teachItems.length} Expressions`}
+                <span className="break-words">
+                  {lesson.lessonKind === 'capstone'
+                    ? `${lesson.level} Graduation Exam · ${lesson.exercises.length} Tests`
+                    : lesson.lessonKind === 'checkpoint'
+                    ? `Chapter ${lesson.unitNumber} Checkpoint · ${lesson.exercises.length} Tests`
+                    : lesson.lessonKind === 'revision'
+                    ? `Chapter ${lesson.unitNumber} Revision · ${lesson.teachItems.length} Items`
+                    : `Ch ${lesson.unitNumber} · ${lesson.level} · Grammar`}
+                </span>
               </span>
-              <span className="text-slate-400 tabular-nums shrink-0">{lesson.level}</span>
+              <span className="text-slate-500 font-semibold break-words">
+                {lesson.wordOrder.split('(')[0].trim()}
+              </span>
             </div>
 
-            <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 leading-snug">
+            <h2 className={`font-display ${sc.prompt} font-bold tracking-tight text-slate-950 leading-snug break-words [overflow-wrap:anywhere]`}>
               {lesson.lessonKind === 'lesson' ? lesson.grammarTitle : lesson.title}
             </h2>
 
-            <div className="p-3.5 sm:p-4 rounded-2xl bg-gradient-to-br from-sky-50/90 via-white to-emerald-50/80 text-xs sm:text-sm leading-relaxed text-slate-800 space-y-1.5">
-              <p>{lesson.grammarRule}</p>
-              {lesson.lessonKind !== 'lesson' && (
-                <p className="text-[11px] font-mono text-slate-600 line-clamp-2">
-                  Focus:{' '}
-                  {lesson.teachItems
-                    .slice(0, 6)
-                    .map((it) => it.term)
-                    .join(' · ')}
-                  {lesson.teachItems.length > 6 ? ` · +${lesson.teachItems.length - 6} more` : ''}
-                </p>
+            <p className={`${sc.body} leading-snug text-slate-700 break-words [overflow-wrap:anywhere]`}>
+              {lesson.grammarRule}
+            </p>
+
+            {/* Live Grammar Pattern Example with Offline Audio */}
+            <div className="rounded-2xl bg-slate-50 ring-1 ring-slate-900/[0.06] p-3 sm:p-4 space-y-1.5 sm:space-y-2 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] sm:text-xs font-mono font-bold text-sky-800 break-words [overflow-wrap:anywhere] min-w-0">
+                  {lesson.grammarPatternTitle} · {lesson.grammarFormula}
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerSpeak(lesson.grammarPatternExample, 'gram-ex', {
+                        phonetic: lesson.grammarPatternPhonetic,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-950 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer min-h-[30px]"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>{speakingId === 'gram-ex' ? 'Playing…' : 'Listen'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerSpeak(lesson.grammarPatternExample, 'gram-ex-s', {
+                        slow: true,
+                        phonetic: lesson.grammarPatternPhonetic,
+                      })
+                    }
+                    className="px-2 py-1 rounded-full bg-white hover:bg-slate-100 text-slate-800 text-xs font-mono font-bold ring-1 ring-slate-900/[0.08] cursor-pointer min-h-[30px]"
+                  >
+                    0.7x
+                  </button>
+                </div>
+              </div>
+
+              <div
+                className={`font-display ${sc.translation} font-bold text-slate-950 leading-snug break-words [overflow-wrap:anywhere]`}
+                dir={course.rtl ? 'rtl' : 'ltr'}
+              >
+                {lesson.grammarPatternExample}
+              </div>
+              {showPhonetics && (
+                <div className="text-xs sm:text-sm font-mono text-sky-800 break-words [overflow-wrap:anywhere]">
+                  /{lesson.grammarPatternPhonetic}/
+                </div>
               )}
+              <div className="text-xs sm:text-sm font-semibold text-emerald-800 break-words [overflow-wrap:anywhere]">
+                {lesson.grammarPatternEnglish}
+              </div>
+              <div className="text-[11.5px] sm:text-xs text-slate-600 leading-snug break-words [overflow-wrap:anywhere]">
+                <span className="font-semibold text-amber-800">Pitfall: </span>
+                {lesson.grammarPitfall}
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
-              {lesson.lessonKind === 'checkpoint' || lesson.lessonKind === 'capstone' ? (
-                <button
-                  type="button"
-                  onClick={() => setTimedChallenge((t) => !t)}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold min-h-[36px] transition-colors cursor-pointer ${
-                    timedChallenge
-                      ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-xs'
-                      : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
-                  }`}
-                >
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>
-                    {timedChallenge ? 'Timed Sprint On (+15 XP)' : 'Timed Challenge (+15 XP)'}
-                  </span>
-                </button>
-              ) : (
-                <span className="text-[11px] font-mono text-slate-400 tabular-nums">
-                  Course progress: {overallStats.doneNow}/{overallStats.safeTotal} stops ({overallStats.exactText}%)
-                </span>
-              )}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <div className="flex items-center gap-2">
+                {slideIndex > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => goToSlide(slideIndex - 1)}
+                    className="group inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs sm:text-sm font-semibold min-h-[38px] cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
+                    <span>Previous</span>
+                  </button>
+                )}
+                {lesson.lessonKind === 'checkpoint' || lesson.lessonKind === 'capstone' ? (
+                  <button
+                    type="button"
+                    onClick={() => setTimedChallenge((t) => !t)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold min-h-[38px] transition-colors cursor-pointer ${
+                      timedChallenge
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-amber-50 text-amber-900 hover:bg-amber-100'
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>{timedChallenge ? 'Timed On' : 'Timed'}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setGrammarDrawerOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold min-h-[38px] cursor-pointer"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span>Atlas</span>
+                  </button>
+                )}
+              </div>
 
               <button
                 type="button"
                 onClick={() => goToSlide(slideIndex + 1)}
-                className="group w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white text-xs sm:text-sm font-semibold min-h-[38px] shadow-[0_6px_18px_rgba(16,185,129,0.24)] cursor-pointer"
+                className="group inline-flex items-center justify-center gap-1.5 px-5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold min-h-[38px] cursor-pointer"
               >
-                <span>
-                  {lesson.lessonKind === 'lesson'
-                    ? 'Learn Expression 1'
-                    : lesson.lessonKind === 'revision'
-                    ? 'Open Revision Deck'
-                    : 'Start Checkpoint'}
-                </span>
-                <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+                <span>Next</span>
+                <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
               </button>
             </div>
           </div>
         )}
 
-        {/* SLIDE 2B: 16-ITEM CHAPTER REVISION DECK (2-Column Zero-Scroll) */}
+        {/* SLIDE 2B: 16-ITEM CHAPTER REVISION DECK */}
         {currentSlide.kind === 'revision' && (
           <div
             key={slideAnimKey}
-            className={`w-full max-w-4xl max-h-full bg-white/95 backdrop-blur-2xl ring-1 ring-slate-900/[0.05] rounded-[28px] shadow-[0_24px_64px_-16px_rgba(15,23,42,0.10)] p-4 sm:p-5 space-y-3 ${slideAnimClass}`}
+            className={`w-full max-w-5xl bg-white ring-1 ring-slate-900/[0.06] rounded-[24px] sm:rounded-[28px] shadow-[0_20px_50px_-16px_rgba(15,23,42,0.10)] p-4 sm:p-6 space-y-4 ${slideAnimClass}`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold text-sky-700">
-                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <div className="inline-flex items-center gap-2 text-xs font-mono font-semibold text-sky-800">
+                <RotateCcw className="w-4 h-4 shrink-0" />
                 <span>
                   Chapter {lesson.unitNumber} Revision · {lesson.teachItems.length} Items
                 </span>
               </div>
 
-              <div className="inline-flex p-0.5 rounded-full bg-slate-100 text-[11px] font-mono font-bold">
+              <div className="inline-flex p-1 rounded-full bg-slate-100 text-xs font-mono font-bold shrink-0">
                 <button
                   type="button"
                   onClick={() => {
                     setRevisionPage(0);
                     setRevisionIndex(0);
                   }}
-                  className={`px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
-                    revisionPage === 0
-                      ? 'bg-gradient-to-r from-sky-500 to-indigo-600 text-white'
-                      : 'text-slate-600'
+                  className={`px-3 py-1 rounded-full transition-colors cursor-pointer ${
+                    revisionPage === 0 ? 'bg-slate-950 text-white' : 'text-slate-600'
                   }`}
                 >
                   1–8
@@ -1036,10 +1338,8 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                     setRevisionPage(1);
                     setRevisionIndex(Math.min(8, Math.max(0, lesson.teachItems.length - 1)));
                   }}
-                  className={`px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
-                    revisionPage === 1
-                      ? 'bg-gradient-to-r from-sky-500 to-indigo-600 text-white'
-                      : 'text-slate-600'
+                  className={`px-3 py-1 rounded-full transition-colors cursor-pointer ${
+                    revisionPage === 1 ? 'bg-slate-950 text-white' : 'text-slate-600'
                   }`}
                 >
                   9–16
@@ -1047,9 +1347,8 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-stretch">
-              {/* Left: 8-Tile Selector */}
-              <div className="md:col-span-6 grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+              <div className="md:col-span-6 grid grid-cols-2 gap-2 min-w-0">
                 {lesson.teachItems
                   .slice(revisionPage * 8, revisionPage * 8 + 8)
                   .map((revItem, localIdx) => {
@@ -1061,20 +1360,22 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                         type="button"
                         onClick={() => {
                           setRevisionIndex(globalIdx);
-                          triggerSpeak(revItem.term, `rev-${revItem.id}`);
+                          triggerSpeak(revItem.term, `rev-${revItem.id}`, {
+                            phonetic: revItem.phonetic,
+                          });
                         }}
-                        className={`text-left px-2.5 py-2 rounded-xl transition-all cursor-pointer min-w-0 ${
+                        className={`text-left px-3 py-2.5 rounded-2xl transition-all cursor-pointer min-w-0 ${
                           active
-                            ? 'bg-gradient-to-br from-sky-500 to-indigo-600 text-white shadow-sm'
-                            : 'bg-slate-50/95 hover:bg-sky-50 text-slate-800'
+                            ? 'bg-slate-950 text-white'
+                            : 'bg-slate-50 hover:bg-sky-50 text-slate-900 ring-1 ring-slate-900/[0.04]'
                         }`}
                       >
-                        <div className="text-xs font-bold truncate" dir={course.rtl ? 'rtl' : 'ltr'}>
+                        <div className="text-sm font-bold break-words line-clamp-2" dir={course.rtl ? 'rtl' : 'ltr'}>
                           {revItem.term}
                         </div>
                         <div
-                          className={`text-[10px] truncate ${
-                            active ? 'text-sky-100' : 'text-slate-500'
+                          className={`text-xs truncate mt-0.5 ${
+                            active ? 'text-slate-300' : 'text-slate-500'
                           }`}
                         >
                           {revItem.translation}
@@ -1084,7 +1385,6 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                   })}
               </div>
 
-              {/* Right: Active Spotlight */}
               {(() => {
                 const spotlight = lesson.teachItems[revisionIndex] ?? lesson.teachItems[0];
                 if (!spotlight) return null;
@@ -1092,23 +1392,25 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                   memoryVault[makeMemoryEntryId(course.id, spotlight.term)]?.bookmarked
                 );
                 return (
-                  <div className="md:col-span-6 p-3.5 rounded-2xl bg-gradient-to-br from-sky-50/85 via-white to-emerald-50/60 flex flex-col justify-between gap-2">
-                    <div className="space-y-1.5">
+                  <div className="md:col-span-6 p-4 sm:p-5 rounded-2xl bg-slate-50 ring-1 ring-slate-900/[0.05] flex flex-col justify-between gap-3 min-w-0">
+                    <div className="space-y-2 min-w-0">
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <span className="text-[10px] font-mono font-semibold text-sky-700 uppercase">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <span className="text-xs font-mono font-semibold text-sky-800 block">
                             {spotlight.partOfSpeech} · #{revisionIndex + 1}
                           </span>
                           <div
-                            className="font-display text-lg sm:text-xl font-bold text-slate-900 leading-tight"
+                            className={`font-display ${sc.translation} font-bold text-slate-950 leading-tight break-words [overflow-wrap:anywhere]`}
                             dir={course.rtl ? 'rtl' : 'ltr'}
                           >
                             {spotlight.term}
                           </div>
-                          <div className="text-[11px] font-mono text-sky-700">
-                            /{spotlight.phonetic}/
-                          </div>
-                          <div className="text-sm font-bold text-emerald-700">
+                          {showPhonetics && (
+                            <div className="text-sm font-mono text-sky-800 break-words [overflow-wrap:anywhere]">
+                              /{spotlight.phonetic}/
+                            </div>
+                          )}
+                          <div className="text-base font-bold text-emerald-800 break-words [overflow-wrap:anywhere]">
                             {spotlight.translation}
                           </div>
                         </div>
@@ -1117,42 +1419,51 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                           onClick={() =>
                             onToggleBookmark(teachItemToSeed(spotlight, lesson.lessonNumber))
                           }
-                          className={`p-1.5 rounded-full cursor-pointer shrink-0 ${
+                          className={`p-2 rounded-full cursor-pointer shrink-0 ${
                             spotPinned
-                              ? 'bg-amber-100 text-amber-700'
-                              : 'bg-white text-slate-400 hover:text-amber-600'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-white text-slate-500 hover:text-amber-700 ring-1 ring-slate-900/[0.08]'
                           }`}
                           title="Pin to Memory Vault"
                         >
-                          <Bookmark className={`w-3.5 h-3.5 ${spotPinned ? 'fill-amber-500' : ''}`} />
+                          <Bookmark className={`w-4 h-4 ${spotPinned ? 'fill-amber-500' : ''}`} />
                         </button>
                       </div>
 
                       <WordGlossChips tokens={spotlight.wordBreakdown} rtl={course.rtl} max={4} />
 
-                      <div className="pt-1 text-xs space-y-0.5">
-                        <div className="font-semibold text-slate-900 line-clamp-2" dir={course.rtl ? 'rtl' : 'ltr'}>
+                      <div className="pt-1 text-sm space-y-0.5 min-w-0">
+                        <div className="font-semibold text-slate-950 break-words [overflow-wrap:anywhere]" dir={course.rtl ? 'rtl' : 'ltr'}>
                           {spotlight.exampleNative}
                         </div>
-                        <div className="text-slate-500 line-clamp-1">{spotlight.exampleEnglish}</div>
+                        <div className="text-slate-600 break-words [overflow-wrap:anywhere]">{spotlight.exampleEnglish}</div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => triggerSpeak(spotlight.term, 'rev-fast')}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-sky-600 text-white text-[11px] font-semibold cursor-pointer"
+                        onClick={() =>
+                          triggerSpeak(spotlight.term, 'rev-fast', {
+                            phonetic: spotlight.phonetic,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-slate-950 text-white text-xs font-semibold cursor-pointer min-h-[38px]"
                       >
-                        <Volume2 className="w-3 h-3" />
-                        <span>{speakingId === 'rev-fast' ? 'Speaking' : 'Listen'}</span>
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>{speakingId === 'rev-fast' ? 'Playing…' : 'Listen'}</span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => triggerSpeak(spotlight.term, 'rev-slow', true)}
-                        className="px-2.5 py-1.5 rounded-full bg-white text-sky-800 text-[11px] font-semibold cursor-pointer shadow-xs"
+                        onClick={() =>
+                          triggerSpeak(spotlight.term, 'rev-slow', {
+                            slow: true,
+                            phonetic: spotlight.phonetic,
+                          })
+                        }
+                        className="px-3.5 py-2 rounded-full bg-white text-slate-800 text-xs font-semibold ring-1 ring-slate-900/[0.08] cursor-pointer min-h-[38px]"
                       >
-                        0.7x
+                        0.7x Slow
                       </button>
                     </div>
                   </div>
@@ -1160,122 +1471,155 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
               })()}
             </div>
 
-            <div className="flex items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <button
                 type="button"
                 onClick={() => goToSlide(slideIndex - 1)}
-                className="group inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 min-h-[34px] cursor-pointer"
+                className="group inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-sm font-semibold text-slate-800 min-h-[42px] cursor-pointer"
               >
-                <ArrowLeft className="w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-x-0.5" />
+                <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
                 <span>Previous</span>
               </button>
               <button
                 type="button"
                 onClick={() => goToSlide(slideIndex + 1)}
-                className="group inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-600 hover:to-indigo-700 text-white text-xs sm:text-sm font-semibold min-h-[36px] shadow-sm cursor-pointer"
+                className="group inline-flex items-center gap-2 px-6 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold min-h-[42px] cursor-pointer"
               >
                 <span>Start Revision Quiz</span>
-                <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+                <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
               </button>
             </div>
           </div>
         )}
 
-        {/* SLIDE 3: TEACH EXPRESSION — HORIZONTAL 2-COLUMN ZERO-SCROLL CARD */}
+        {/* SLIDE 3: TEACH EXPRESSION — COMPACT, BALANCED, MINIMAL SCROLL */}
         {currentSlide.kind === 'teach' && (
           <div
             key={slideAnimKey}
-            className={`w-full max-w-4xl max-h-full bg-white/95 backdrop-blur-2xl ring-1 ring-slate-900/[0.05] rounded-[28px] shadow-[0_24px_64px_-16px_rgba(15,23,42,0.10)] p-4 sm:p-6 space-y-3.5 ${slideAnimClass}`}
+            className={`w-full max-w-5xl bg-white ring-1 ring-slate-900/[0.06] rounded-[22px] sm:rounded-[26px] shadow-[0_16px_40px_-16px_rgba(15,23,42,0.10)] p-3.5 sm:p-5 lg:p-6 space-y-2.5 sm:space-y-3.5 ${slideAnimClass}`}
           >
-            <div className="flex items-center justify-between text-[11px] font-mono">
-              <span className="font-semibold text-sky-700 uppercase">
-                {currentSlide.item.partOfSpeech}
-              </span>
-              <div className="flex items-center gap-2">
-                <span className="text-slate-500 tabular-nums">
-                  Expression {currentSlide.itemIndex + 1} / {currentSlide.totalItems}
+            {/* Top metadata row */}
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] sm:text-xs font-mono">
+              <div className="flex flex-wrap items-center gap-x-2 min-w-0">
+                <span className="font-semibold text-sky-800 capitalize break-words">
+                  {currentSlide.item.partOfSpeech}
                 </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onToggleBookmark(teachItemToSeed(currentSlide.item, lesson.lessonNumber))
-                  }
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-sans text-[11px] font-semibold cursor-pointer transition-colors ${
-                    activeTeachEntry?.bookmarked
-                      ? 'bg-amber-100 text-amber-800'
-                      : 'bg-slate-100 text-slate-600 hover:bg-amber-50 hover:text-amber-700'
-                  }`}
-                >
-                  <Bookmark
-                    className={`w-3 h-3 ${activeTeachEntry?.bookmarked ? 'fill-amber-500' : ''}`}
-                  />
-                  <span>{activeTeachEntry?.bookmarked ? 'Pinned' : 'Pin'}</span>
-                </button>
+                <span className="text-slate-300">·</span>
+                <span className="text-slate-500 tabular-nums whitespace-nowrap">
+                  {currentSlide.itemIndex + 1} / {currentSlide.totalItems}
+                </span>
               </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onToggleBookmark(teachItemToSeed(currentSlide.item, lesson.lessonNumber))
+                }
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-sans text-xs font-semibold cursor-pointer transition-colors min-h-[28px] shrink-0 whitespace-nowrap ${
+                  activeTeachEntry?.bookmarked
+                    ? 'bg-amber-100 text-amber-900'
+                    : 'bg-slate-100 text-slate-700 hover:bg-amber-50 hover:text-amber-800'
+                }`}
+              >
+                <Bookmark
+                  className={`w-3 h-3 ${activeTeachEntry?.bookmarked ? 'fill-amber-500' : ''}`}
+                />
+                <span>{activeTeachEntry?.bookmarked ? 'Pinned' : 'Pin'}</span>
+              </button>
             </div>
 
-            {/* 2-Column Balanced Interior so Zero Vertical Scrolling is Needed */}
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-stretch">
-              {/* Left Pane: Core Phrase + Audio/Echo/Mic Controls */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 sm:gap-4 items-stretch">
+              {/* Left: Hero Native Expression + Single-Row Audio Bar */}
               <div className="md:col-span-6 flex flex-col justify-between gap-2.5 min-w-0">
-                <div className="space-y-1.5">
+                <div className="space-y-1 sm:space-y-1.5 min-w-0">
                   <div
-                    className="font-display text-2xl sm:text-3xl font-bold text-slate-900 leading-tight break-words"
+                    className={`font-display ${sc.hero} font-bold text-slate-950 leading-[1.12] break-words [overflow-wrap:anywhere]`}
                     dir={course.rtl ? 'rtl' : 'ltr'}
                   >
                     {currentSlide.item.term}
                   </div>
-                  <div className="text-xs font-mono text-sky-700">
-                    /{currentSlide.item.phonetic}/
-                  </div>
-                  <div className="text-base sm:text-lg font-bold text-emerald-700 leading-snug">
+                  {showPhonetics && (
+                    <div className={`${sc.phonetic} font-mono text-sky-800 leading-tight break-words [overflow-wrap:anywhere]`}>
+                      /{currentSlide.item.phonetic}/
+                    </div>
+                  )}
+                  <div className={`${sc.translation} font-bold text-emerald-800 leading-tight break-words [overflow-wrap:anywhere]`}>
                     {currentSlide.item.translation}
                   </div>
-                  <WordGlossChips
-                    tokens={currentSlide.item.wordBreakdown}
-                    rtl={course.rtl}
-                    max={4}
-                  />
+                  <div className="pt-0.5">
+                    <WordGlossChips
+                      tokens={currentSlide.item.wordBreakdown}
+                      rtl={course.rtl}
+                      max={4}
+                    />
+                  </div>
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => triggerSpeak(currentSlide.item.term, 'teach-fast')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white text-xs font-semibold min-h-[32px] cursor-pointer shadow-xs whitespace-nowrap"
+                      onClick={() =>
+                        triggerSpeak(currentSlide.item.term, 'teach-fast', {
+                          phonetic: currentSlide.item.phonetic,
+                          loop: audioPrefs.loop,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-950 hover:bg-sky-700 text-white text-xs sm:text-[13px] font-semibold min-h-[34px] cursor-pointer whitespace-nowrap"
                     >
                       <Volume2 className="w-3.5 h-3.5" />
-                      <span>{speakingId === 'teach-fast' ? 'Speaking…' : 'Listen'}</span>
+                      <span>{speakingId === 'teach-fast' ? 'Playing…' : 'Listen'}</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => triggerSpeak(currentSlide.item.term, 'teach-slow', true)}
-                      className="px-2.5 py-1.5 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-semibold min-h-[32px] cursor-pointer whitespace-nowrap"
+                      onClick={() =>
+                        triggerSpeak(currentSlide.item.term, 'teach-slow', {
+                          slow: true,
+                          phonetic: currentSlide.item.phonetic,
+                        })
+                      }
+                      className="px-2.5 py-1.5 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-900 text-xs sm:text-[13px] font-semibold min-h-[34px] cursor-pointer whitespace-nowrap"
                     >
                       0.7x
                     </button>
                     <button
                       type="button"
-                      onClick={() => triggerEchoShadow(currentSlide.item.term, 'teach-echo')}
-                      title="Plays normal speed, pauses for your echo, then replays slowly"
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-semibold min-h-[32px] cursor-pointer whitespace-nowrap transition-colors ${
+                      onClick={() =>
+                        triggerEchoShadow(
+                          currentSlide.item.term,
+                          'teach-echo',
+                          currentSlide.item.phonetic
+                        )
+                      }
+                      title="Plays normal, pauses for your echo, then replays slowly"
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs sm:text-[13px] font-semibold min-h-[34px] cursor-pointer whitespace-nowrap transition-colors ${
                         echoActive
                           ? 'bg-emerald-600 text-white'
-                          : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
+                          : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
                       }`}
                     >
                       <Repeat className="w-3 h-3" />
-                      <span>{echoActive ? 'Echoing…' : 'Echo'}</span>
+                      <span>{echoActive ? 'Echo…' : 'Echo'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleLoopPref}
+                      title="Toggle continuous repeat loop"
+                      className={`px-2.5 py-1.5 rounded-full text-[11px] font-mono font-bold min-h-[34px] cursor-pointer whitespace-nowrap ${
+                        audioPrefs.loop
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      {audioPrefs.loop ? 'Loop On' : 'Loop'}
                     </button>
                     {micSupported && (
                       <button
                         type="button"
                         onClick={() => handleToggleMic(currentSlide.item.term)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-semibold min-h-[32px] cursor-pointer ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs sm:text-[13px] font-semibold min-h-[34px] cursor-pointer whitespace-nowrap ${
                           listening
                             ? 'bg-rose-600 text-white'
-                            : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+                            : 'bg-amber-50 text-amber-900 hover:bg-amber-100'
                         }`}
                       >
                         {listening ? (
@@ -1289,16 +1633,16 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                   </div>
 
                   {(voiceError || spokenText) && (
-                    <div className="px-2.5 py-1 rounded-xl bg-slate-50 text-[11px]">
+                    <div className="px-2.5 py-1.5 rounded-xl bg-slate-50 ring-1 ring-slate-900/[0.05] text-xs break-words">
                       {voiceError ? (
-                        <span className="text-rose-700">{voiceError}</span>
+                        <span className="text-rose-800">{voiceError}</span>
                       ) : (
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-slate-600 truncate">
-                            Heard: <strong className="text-slate-900">“{spokenText}”</strong>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-slate-700 break-words">
+                            Heard: <strong className="text-slate-950">“{spokenText}”</strong>
                           </span>
                           {voiceEval && (
-                            <span className="font-mono font-bold text-emerald-700 shrink-0 tabular-nums">
+                            <span className="font-mono font-bold text-emerald-800 shrink-0 tabular-nums">
                               {voiceEval.score}% · {voiceEval.label}
                             </span>
                           )}
@@ -1309,29 +1653,33 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                 </div>
               </div>
 
-              {/* Right Pane: Real-Life Example, Tip & Personal Mnemonic Note */}
-              <div className="md:col-span-6 p-3.5 rounded-2xl bg-gradient-to-br from-slate-50/95 to-sky-50/55 flex flex-col justify-between gap-2 min-w-0">
-                <div className="space-y-1.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+              {/* Right: Context Sentence, Grammar In Action & Note */}
+              <div className="md:col-span-6 p-3 sm:p-4 rounded-2xl bg-slate-50 ring-1 ring-slate-900/[0.05] flex flex-col justify-between gap-2 min-w-0">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-start justify-between gap-2 min-w-0">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="text-[11px] font-mono font-semibold text-slate-500">
                         In Context
                       </div>
                       <div
-                        className="text-xs sm:text-sm font-semibold text-slate-900 leading-snug"
+                        className={`${sc.example} font-semibold text-slate-950 leading-snug break-words [overflow-wrap:anywhere]`}
                         dir={course.rtl ? 'rtl' : 'ltr'}
                       >
                         {currentSlide.item.exampleNative}
                       </div>
-                      <div className="text-[11px] text-slate-600 leading-snug mt-0.5">
+                      <div className="text-xs sm:text-[13px] text-slate-600 leading-snug break-words [overflow-wrap:anywhere]">
                         {currentSlide.item.exampleEnglish}
                       </div>
                     </div>
                     <button
                       type="button"
-                      onClick={() => triggerSpeak(currentSlide.item.exampleNative, 'teach-ex')}
+                      onClick={() =>
+                        triggerSpeak(currentSlide.item.exampleNative, 'teach-ex', {
+                          phonetic: currentSlide.item.phonetic,
+                        })
+                      }
                       aria-label="Listen to example sentence"
-                      className="w-8 h-8 rounded-full bg-white hover:bg-sky-50 text-sky-700 shadow-xs flex items-center justify-center cursor-pointer shrink-0"
+                      className="w-8 h-8 rounded-full bg-white hover:bg-sky-50 text-sky-800 ring-1 ring-slate-900/[0.08] flex items-center justify-center cursor-pointer shrink-0"
                     >
                       <Volume2 className="w-3.5 h-3.5" />
                     </button>
@@ -1340,24 +1688,30 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                   <WordGlossChips
                     tokens={currentSlide.item.exampleBreakdown}
                     rtl={course.rtl}
-                    max={4}
+                    max={3}
                   />
 
-                  <p className="text-[11px] text-slate-600 leading-snug line-clamp-2 pt-0.5">
-                    <span className="font-semibold text-amber-700">Memory Tip: </span>
+                  {currentSlide.item.grammarInsight && (
+                    <div className="px-2.5 py-1.5 rounded-xl bg-emerald-50/80 ring-1 ring-emerald-900/[0.06] text-[11.5px] sm:text-xs text-emerald-950 leading-snug break-words [overflow-wrap:anywhere]">
+                      <span className="font-bold text-emerald-800">Grammar: </span>
+                      {currentSlide.item.grammarInsight}
+                    </div>
+                  )}
+
+                  <p className="text-[11.5px] sm:text-xs text-slate-700 leading-snug break-words [overflow-wrap:anywhere]">
+                    <span className="font-semibold text-amber-800">Tip: </span>
                     {currentSlide.item.memoryTip}
                   </p>
                 </div>
 
-                {/* Compact Personal Mnemonic Note Bar */}
                 {noteOpen ? (
-                  <div className="flex items-center gap-1.5 pt-1">
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                     <input
                       type="text"
                       value={noteDraft}
                       onChange={(e) => setNoteDraft(e.target.value)}
-                      placeholder="Write your own memory cue..."
-                      className="flex-1 px-2.5 py-1.5 rounded-xl bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
+                      placeholder="Write your own memory cue…"
+                      className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-xl bg-white ring-1 ring-slate-900/[0.10] text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/60"
                     />
                     <button
                       type="button"
@@ -1368,17 +1722,17 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                         );
                         setNoteOpen(false);
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-[11px] font-semibold cursor-pointer shrink-0"
+                      className="px-3 py-1.5 rounded-xl bg-slate-950 text-white text-xs font-semibold cursor-pointer shrink-0 min-h-[32px]"
                     >
                       Save
                     </button>
                   </div>
                 ) : (
-                  <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
-                    <span className="text-slate-500 truncate">
+                  <div className="flex items-center justify-between gap-2 text-[11px] min-w-0">
+                    <span className="text-slate-500 truncate min-w-0">
                       {activeTeachEntry?.personalNote
-                        ? `Your note: ${activeTeachEntry.personalNote}`
-                        : 'Add a personal memory cue'}
+                        ? `Note: ${activeTeachEntry.personalNote}`
+                        : 'Personal memory cue'}
                     </span>
                     <button
                       type="button"
@@ -1386,7 +1740,7 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                         setNoteDraft(activeTeachEntry?.personalNote ?? '');
                         setNoteOpen(true);
                       }}
-                      className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:text-sky-900 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="inline-flex items-center gap-1 font-semibold text-sky-800 hover:text-sky-950 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Edit3 className="w-3 h-3" />
                       <span>{activeTeachEntry?.personalNote ? 'Edit' : '+ Note'}</span>
@@ -1396,40 +1750,40 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center justify-between gap-2.5 pt-0.5">
               <button
                 type="button"
                 onClick={() => goToSlide(slideIndex - 1)}
-                className="group inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 min-h-[34px] cursor-pointer"
+                className="group inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-xs sm:text-sm font-semibold text-slate-800 min-h-[38px] cursor-pointer"
               >
-                <ArrowLeft className="w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-x-0.5" />
+                <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
                 <span>Previous</span>
               </button>
               <button
                 type="button"
                 onClick={() => goToSlide(slideIndex + 1)}
-                className="group inline-flex items-center gap-1.5 px-5 py-1.5 rounded-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white text-xs sm:text-sm font-semibold min-h-[36px] shadow-[0_6px_16px_rgba(16,185,129,0.22)] cursor-pointer"
+                className="group inline-flex items-center gap-1.5 px-5 sm:px-6 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold min-h-[38px] cursor-pointer"
               >
-                <span>Test This Step</span>
-                <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+                <span>Next</span>
+                <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
               </button>
             </div>
           </div>
         )}
 
-        {/* SLIDE 4, 6 & RECOVERY: INTERACTIVE CHECK / QUIZ / MISTAKE RECOVERY */}
+        {/* SLIDE 4, 6 & RECOVERY: CHECK / QUIZ / RECOVERY */}
         {(currentSlide.kind === 'check' ||
           currentSlide.kind === 'quiz' ||
           currentSlide.kind === 'recovery') &&
           activeQuestion && (
             <div
               key={slideAnimKey}
-              className={`w-full max-w-2xl max-h-full bg-white/95 backdrop-blur-2xl ring-1 ring-slate-900/[0.05] rounded-[28px] shadow-[0_24px_64px_-16px_rgba(15,23,42,0.10)] p-4 sm:p-6 space-y-3 ${slideAnimClass}`}
+              className={`w-full max-w-3xl bg-white ring-1 ring-slate-900/[0.06] rounded-[22px] sm:rounded-[26px] shadow-[0_16px_40px_-16px_rgba(15,23,42,0.10)] p-3.5 sm:p-6 space-y-2.5 sm:space-y-3.5 ${slideAnimClass}`}
             >
-              <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
                 <span
                   className={`font-semibold ${
-                    currentSlide.kind === 'recovery' ? 'text-rose-700' : 'text-amber-700'
+                    currentSlide.kind === 'recovery' ? 'text-rose-800' : 'text-amber-800'
                   }`}
                 >
                   {currentSlide.kind === 'recovery'
@@ -1438,25 +1792,25 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                     ? 'Instant Check · +10 XP'
                     : `Question ${currentSlide.qNum} / ${currentSlide.qTotal} · +10 XP`}
                 </span>
-                <div className="flex items-center gap-2 tabular-nums">
+                <div className="flex flex-wrap items-center gap-2 tabular-nums">
                   {selectedOption === null && eliminatedOptions.length === 0 && (
                     <button
                       type="button"
                       onClick={() => handleUseFiftyFifty(activeQuestion)}
                       title="Eliminate 2 wrong choices (H)"
-                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 font-sans text-[11px] font-semibold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 font-sans text-xs font-semibold cursor-pointer"
                     >
-                      <Lightbulb className="w-3 h-3" />
+                      <Lightbulb className="w-3.5 h-3.5" />
                       <span>50/50</span>
                     </button>
                   )}
                   {timedChallenge && currentSlide.kind !== 'recovery' && (
                     <span
                       className={`inline-flex items-center gap-1 font-bold ${
-                        secondsLeft <= 6 ? 'text-rose-600' : 'text-amber-700'
+                        secondsLeft <= 6 ? 'text-rose-700' : 'text-amber-800'
                       }`}
                     >
-                      <Clock className="w-3 h-3" />
+                      <Clock className="w-3.5 h-3.5" />
                       {secondsLeft}s
                     </span>
                   )}
@@ -1467,44 +1821,48 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
               </div>
 
               {activeQuestion.audioText && (
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() =>
-                      triggerSpeak(activeQuestion.audioText!, `q-${activeQuestion.id}`)
+                      triggerSpeak(activeQuestion.audioText!, `q-${activeQuestion.id}`, {
+                        phonetic: activeQuestion.audioPhonetic,
+                      })
                     }
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white text-xs font-semibold min-h-[32px] cursor-pointer shadow-xs"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-slate-950 hover:bg-sky-700 text-white text-sm font-semibold min-h-[40px] cursor-pointer"
                   >
-                    <Volume2 className="w-3.5 h-3.5" />
-                    <span>Play Audio</span>
+                    <Volume2 className="w-4 h-4" />
+                    <span>{speakingId === `q-${activeQuestion.id}` ? 'Playing…' : 'Play Offline Audio'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() =>
-                      triggerSpeak(activeQuestion.audioText!, `q-slow-${activeQuestion.id}`, true)
+                      triggerSpeak(activeQuestion.audioText!, `q-slow-${activeQuestion.id}`, {
+                        slow: true,
+                        phonetic: activeQuestion.audioPhonetic,
+                      })
                     }
-                    className="px-3 py-1.5 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-semibold min-h-[32px] cursor-pointer"
+                    className="px-4 py-2 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-900 text-sm font-semibold min-h-[40px] cursor-pointer"
                   >
                     0.7x Slow
                   </button>
                 </div>
               )}
 
-              <h2 className="font-display text-base sm:text-xl font-bold text-slate-900 leading-snug">
+              <h2 className={`font-display ${sc.prompt} font-bold text-slate-950 leading-snug break-words [overflow-wrap:anywhere]`}>
                 {activeQuestion.prompt}
               </h2>
 
               {activeQuestion.sentenceWithBlank && (
                 <div
-                  className="px-3 py-2 rounded-xl bg-gradient-to-r from-slate-50 to-sky-50/70 font-mono text-xs sm:text-sm text-slate-900 leading-snug"
+                  className="px-4 py-2.5 rounded-2xl bg-slate-50 ring-1 ring-slate-900/[0.05] font-mono text-sm sm:text-base text-slate-900 leading-snug break-words [overflow-wrap:anywhere]"
                   dir={course.rtl ? 'rtl' : 'ltr'}
                 >
                   {activeQuestion.sentenceWithBlank}
                 </div>
               )}
 
-              {/* Compact 2x2 Option Grid on sm+ to Guarantee Zero Vertical Scroll */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {activeQuestion.options.map((opt, idx) => {
                   const answered = selectedOption !== null;
                   const isEliminated = eliminatedOptions.includes(idx);
@@ -1512,14 +1870,14 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                   const isSelected = idx === selectedOption;
 
                   let style =
-                    'bg-slate-50/90 hover:bg-sky-50/90 text-slate-800 shadow-[0_2px_8px_rgba(15,23,42,0.04)]';
+                    'bg-slate-50 hover:bg-sky-50 text-slate-900 ring-1 ring-slate-900/[0.06]';
                   if (isEliminated && !answered) {
-                    style = 'bg-slate-50 text-slate-300 line-through opacity-45 cursor-not-allowed';
+                    style = 'bg-slate-50 text-slate-300 line-through opacity-50 cursor-not-allowed';
                   } else if (answered) {
                     if (isCorrect) {
-                      style = 'bg-emerald-600 text-white shadow-sm';
+                      style = 'bg-emerald-600 text-white';
                     } else if (isSelected) {
-                      style = 'bg-rose-100 text-rose-800';
+                      style = 'bg-rose-100 text-rose-900 ring-1 ring-rose-300';
                     } else {
                       style = 'bg-slate-50 text-slate-400 opacity-65';
                     }
@@ -1533,37 +1891,37 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                       onClick={() =>
                         handlePickOption(idx, activeQuestion, currentSlide.kind === 'recovery')
                       }
-                      className={`p-3 rounded-2xl text-left transition-all flex items-center gap-2.5 min-h-[48px] cursor-pointer ${style}`}
+                      className={`p-2.5 sm:p-3.5 rounded-2xl text-left transition-all flex items-center gap-2.5 min-h-[46px] min-w-0 cursor-pointer ${style}`}
                     >
                       <span
-                        className={`w-6 h-6 rounded-full text-[11px] font-mono font-bold flex items-center justify-center shrink-0 ${
+                        className={`w-7 h-7 rounded-full text-xs font-mono font-bold flex items-center justify-center shrink-0 ${
                           answered && isCorrect
                             ? 'bg-white/25 text-white'
-                            : 'bg-white text-slate-700 shadow-xs'
+                            : 'bg-white text-slate-800 ring-1 ring-slate-900/[0.08]'
                         }`}
                       >
                         {answered && isCorrect ? (
-                          <Check className="w-3.5 h-3.5" />
+                          <Check className="w-4 h-4" />
                         ) : answered && isSelected && !isCorrect ? (
-                          <X className="w-3.5 h-3.5" />
+                          <X className="w-4 h-4" />
                         ) : (
                           idx + 1
                         )}
                       </span>
-                      <span className="text-xs sm:text-sm font-semibold leading-snug">{opt}</span>
+                      <span className={`${sc.option} font-semibold leading-snug break-words [overflow-wrap:anywhere] min-w-0 flex-1`}>{opt}</span>
                     </button>
                   );
                 })}
               </div>
 
               {selectedOption !== null ? (
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1 rounded-2xl bg-slate-50/90 p-3 animate-panel-reveal">
-                  <div className="text-xs leading-snug min-w-0">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl bg-slate-50 ring-1 ring-slate-900/[0.05] p-4 animate-panel-reveal">
+                  <div className="text-sm leading-relaxed min-w-0 break-words [overflow-wrap:anywhere]">
                     <span
                       className={`font-bold mr-1.5 ${
                         selectedOption === activeQuestion.correctIndex
-                          ? 'text-emerald-700'
-                          : 'text-rose-700'
+                          ? 'text-emerald-800'
+                          : 'text-rose-800'
                       }`}
                     >
                       {selectedOption === activeQuestion.correctIndex
@@ -1578,9 +1936,9 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                       <button
                         type="button"
                         onClick={() => goToSlide(slideIndex - 1)}
-                        className="group inline-flex items-center gap-1 px-3 py-2 rounded-full bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer shadow-xs"
+                        className="group inline-flex items-center gap-1 px-3.5 py-2.5 rounded-full bg-white hover:bg-slate-100 text-slate-800 text-sm font-semibold ring-1 ring-slate-900/[0.08] cursor-pointer min-h-[42px]"
                       >
-                        <ArrowLeft className="w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-x-0.5" />
+                        <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
                         <span>Prev</span>
                       </button>
                     )}
@@ -1591,27 +1949,27 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                           ? handleAdvanceRecovery()
                           : goToSlide(slideIndex + 1)
                       }
-                      className="group inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-full bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold cursor-pointer shrink-0"
+                      className="group inline-flex items-center justify-center gap-1.5 px-6 py-2.5 rounded-full bg-slate-950 hover:bg-emerald-700 text-white text-sm font-semibold cursor-pointer shrink-0 min-h-[42px]"
                     >
                       <span>Continue</span>
-                      <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+                      <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
                     </button>
                   </div>
                 </div>
               ) : (
                 currentSlide.kind !== 'recovery' &&
                 slideIndex > 0 && (
-                  <div className="flex items-center justify-between pt-0.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     <button
                       type="button"
                       onClick={() => goToSlide(slideIndex - 1)}
-                      className="group inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 min-h-[32px] cursor-pointer"
+                      className="group inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-sm font-semibold text-slate-800 min-h-[40px] cursor-pointer"
                     >
-                      <ArrowLeft className="w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-x-0.5" />
+                      <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
                       <span>Previous</span>
                     </button>
-                    <span className="text-[11px] font-mono text-slate-400">
-                      Press 1–4 to answer
+                    <span className="text-xs font-mono text-slate-400">
+                      Keys 1–4 to answer · R to replay
                     </span>
                   </div>
                 )
@@ -1619,103 +1977,137 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
             </div>
           )}
 
-        {/* SLIDE 5: DIALOGUE PRACTICE (Side-by-side on md+) */}
+        {/* SLIDE 5: DIALOGUE PRACTICE WITH PLAY ALL */}
         {currentSlide.kind === 'dialogue' && (
           <div
             key={slideAnimKey}
-            className={`w-full max-w-4xl max-h-full bg-white/95 backdrop-blur-2xl ring-1 ring-slate-900/[0.05] rounded-[28px] shadow-[0_24px_64px_-16px_rgba(15,23,42,0.10)] p-4 sm:p-6 space-y-3.5 ${slideAnimClass}`}
+            className={`w-full max-w-5xl bg-white ring-1 ring-slate-900/[0.06] rounded-[22px] sm:rounded-[26px] shadow-[0_16px_40px_-16px_rgba(15,23,42,0.10)] p-3.5 sm:p-6 space-y-3 sm:space-y-4 ${slideAnimClass}`}
           >
-            <div className="flex items-center justify-between text-[11px] font-mono">
-              <span className="font-semibold text-emerald-700">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs font-mono font-semibold text-emerald-800">
                 Live Dialogue · Exchange {currentSlide.pairIndex + 1}/{currentSlide.totalPairs}
-              </span>
-              <span className="text-slate-400">Tap any line to listen</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handlePlayAllDialogue(currentSlide.turns)}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs sm:text-sm font-semibold cursor-pointer min-h-[40px] shrink-0 ${
+                  playingDlgIdx !== null
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-slate-950 hover:bg-emerald-700 text-white'
+                }`}
+              >
+                {playingDlgIdx !== null ? (
+                  <>
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                    <span>Stop Dialogue</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Play Full Exchange</span>
+                  </>
+                )}
+              </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {currentSlide.turns.map((turn, idx) => (
-                <div
-                  key={`${turn.speaker}-${idx}`}
-                  className={`p-4 rounded-2xl space-y-2 ${
-                    idx % 2 === 0
-                      ? 'bg-gradient-to-br from-sky-50/85 to-white'
-                      : 'bg-gradient-to-br from-emerald-50/80 to-white'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-500">
-                      {turn.speaker}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => triggerSpeak(turn.native, `dlg-${idx}`)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-sky-700 text-[11px] font-semibold shadow-xs cursor-pointer"
-                      >
-                        <Volume2 className="w-3 h-3" />
-                        <span>{speakingId === `dlg-${idx}` ? 'Playing' : 'Listen'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => triggerSpeak(turn.native, `dlg-s-${idx}`, true)}
-                        className="px-2 py-1 rounded-full bg-white/80 text-slate-600 text-[10px] font-mono font-bold cursor-pointer"
-                      >
-                        0.7x
-                      </button>
-                    </div>
-                  </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {currentSlide.turns.map((turn, idx) => {
+                const isTurnActive = playingDlgIdx === idx;
+                return (
                   <div
-                    className="font-display text-base sm:text-lg font-bold text-slate-900 leading-snug"
-                    dir={course.rtl ? 'rtl' : 'ltr'}
+                    key={`${turn.speaker}-${idx}`}
+                    className={`p-4 sm:p-5 rounded-2xl space-y-2.5 transition-all ring-1 min-w-0 ${
+                      isTurnActive
+                        ? 'bg-emerald-50 ring-emerald-500/60 shadow-sm'
+                        : idx % 2 === 0
+                        ? 'bg-slate-50 ring-slate-900/[0.05]'
+                        : 'bg-sky-50/60 ring-sky-900/[0.06]'
+                    }`}
                   >
-                    {turn.native}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-mono font-bold text-slate-600 break-words">
+                        {turn.speaker}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            triggerSpeak(turn.native, `dlg-${idx}`, {phonetic: turn.phonetic})
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white text-slate-900 text-xs font-semibold ring-1 ring-slate-900/[0.08] cursor-pointer min-h-[34px]"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                          <span>{speakingId === `dlg-${idx}` ? 'Playing' : 'Listen'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            triggerSpeak(turn.native, `dlg-s-${idx}`, {
+                              slow: true,
+                              phonetic: turn.phonetic,
+                            })
+                          }
+                          className="px-2.5 py-1.5 rounded-full bg-white text-slate-700 text-xs font-mono font-bold ring-1 ring-slate-900/[0.08] cursor-pointer min-h-[34px]"
+                        >
+                          0.7x
+                        </button>
+                      </div>
+                    </div>
+                    <div
+                      className={`font-display ${sc.translation} font-bold text-slate-950 leading-snug break-words [overflow-wrap:anywhere]`}
+                      dir={course.rtl ? 'rtl' : 'ltr'}
+                    >
+                      {turn.native}
+                    </div>
+                    {showPhonetics && turn.phonetic && (
+                      <div className="text-sm font-mono text-sky-800 break-words [overflow-wrap:anywhere]">/{turn.phonetic}/</div>
+                    )}
+                    <div className={`${sc.body} text-slate-700 break-words [overflow-wrap:anywhere]`}>{turn.english}</div>
                   </div>
-                  <div className="text-[11px] font-mono text-sky-700">/{turn.phonetic}/</div>
-                  <div className="text-xs text-slate-600">{turn.english}</div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
-            <div className="flex items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={() => goToSlide(slideIndex - 1)}
-                className="group inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 min-h-[34px] cursor-pointer"
+                className="group inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-sm font-semibold text-slate-800 min-h-[42px] cursor-pointer"
               >
-                <ArrowLeft className="w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-x-0.5" />
+                <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
                 <span>Previous</span>
               </button>
               <button
                 type="button"
                 onClick={() => goToSlide(slideIndex + 1)}
-                className="group inline-flex items-center gap-1.5 px-5 py-1.5 rounded-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white text-xs sm:text-sm font-semibold min-h-[36px] shadow-sm cursor-pointer"
+                className="group inline-flex items-center gap-2 px-6 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-sm sm:text-base font-semibold min-h-[44px] cursor-pointer"
               >
                 <span>
                   {currentSlide.pairIndex + 1 < currentSlide.totalPairs
                     ? 'Next Exchange'
                     : 'Start Final Quiz'}
                 </span>
-                <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+                <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
               </button>
             </div>
           </div>
         )}
 
-        {/* SLIDE 7: LESSON COMPLETE WITH OVERALL LANGUAGE COMPLETION % */}
+        {/* SLIDE 7: COMPLETE — clean Previous / Road Map / Next */}
         {currentSlide.kind === 'complete' && (
           <div
             key={slideAnimKey}
-            className={`w-full max-w-lg max-h-full bg-white/95 backdrop-blur-2xl ring-1 ring-slate-900/[0.05] rounded-[28px] shadow-[0_24px_68px_-14px_rgba(15,23,42,0.12)] p-6 sm:p-7 text-center space-y-4 ${slideAnimClass}`}
+            className={`w-full max-w-xl bg-white ring-1 ring-slate-900/[0.06] rounded-[22px] sm:rounded-[26px] shadow-[0_16px_40px_-16px_rgba(15,23,42,0.12)] p-4 sm:p-7 text-center space-y-3.5 sm:space-y-4 ${slideAnimClass}`}
           >
-            <div className="w-12 h-12 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center mx-auto shadow-md animate-pop-star">
+            <div className="w-12 h-12 rounded-full bg-emerald-600 text-white flex items-center justify-center mx-auto animate-pop-star">
               <Award className="w-6 h-6" />
             </div>
 
-            <div className="space-y-1">
-              <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-700">
+            <div className="space-y-1 min-w-0">
+              <div className="text-xs font-mono font-bold text-emerald-800">
                 Stop {lesson.lessonNumber} Mastered
               </div>
-              <h2 className="font-display text-2xl font-bold text-slate-900">{lesson.title}</h2>
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-950 break-words [overflow-wrap:anywhere]">{lesson.title}</h2>
             </div>
 
             <div className="flex items-center justify-center gap-1.5">
@@ -1724,29 +2116,28 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
                   key={s}
                   style={{animationDelay: `${starIdx * 90 + 100}ms`}}
                   className={`w-6 h-6 animate-pop-star ${
-                    s <= earnedStars ? 'text-amber-400 fill-amber-400' : 'text-slate-200'
+                    s <= earnedStars ? 'text-amber-500 fill-amber-400' : 'text-slate-200'
                   }`}
                 />
               ))}
             </div>
 
-            {/* Overall Language Completion Readout */}
-            <div className="rounded-2xl bg-gradient-to-br from-emerald-50/90 to-sky-50/70 p-4 space-y-2 text-left">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-700">
+            <div className="rounded-2xl bg-slate-50 ring-1 ring-slate-900/[0.05] p-3.5 sm:p-4 space-y-2 text-left">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+                <span className="font-semibold text-slate-800">
                   Overall {course.name} Progress
                 </span>
-                <span className="font-mono font-bold text-emerald-700 tabular-nums">
+                <span className="font-mono font-bold text-emerald-800 tabular-nums whitespace-nowrap">
                   {overallStats.exactText}% ({overallStats.doneNow}/{overallStats.safeTotal})
                 </span>
               </div>
-              <div className="w-full h-2 rounded-full bg-white overflow-hidden">
+              <div className="w-full h-2 rounded-full bg-white ring-1 ring-slate-900/[0.05] overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-emerald-500 via-teal-500 to-sky-500 transition-all duration-700"
+                  className="h-full bg-emerald-600 transition-all duration-700"
                   style={{width: `${Math.max(2, Number(overallStats.exactText))}%`}}
                 />
               </div>
-              <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 tabular-nums pt-0.5">
+              <div className="flex items-center justify-between text-xs font-mono text-slate-600 tabular-nums">
                 <span>+{sessionXP} XP earned</span>
                 <span>
                   Accuracy{' '}
@@ -1758,29 +2149,75 @@ export const LessonTabView: React.FC<LessonTabViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (hasPrevLesson && onOpenPrevLesson) onOpenPrevLesson();
+                  else goToSlide(slideIndex - 1);
+                }}
+                className="group inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs sm:text-sm font-semibold min-h-[40px] cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
+                <span>{hasPrevLesson && onOpenPrevLesson ? `Previous (${lesson.lessonNumber - 1})` : 'Previous'}</span>
+              </button>
               <button
                 type="button"
                 onClick={onBackToRoad}
-                className="group inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs sm:text-sm font-semibold min-h-[40px] cursor-pointer"
               >
-                <ArrowLeft className="w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-x-0.5" />
                 <span>Road Map</span>
               </button>
               {hasNextLesson && (
                 <button
                   type="button"
                   onClick={onOpenNextLesson}
-                  className="group inline-flex items-center gap-1.5 px-6 py-2 rounded-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white text-xs sm:text-sm font-semibold shadow-sm cursor-pointer"
+                  className="group inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold min-h-[40px] cursor-pointer"
                 >
-                  <span>Next Stop ({lesson.lessonNumber + 1})</span>
+                  <span>Next ({lesson.lessonNumber + 1})</span>
                   <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
                 </button>
               )}
             </div>
           </div>
         )}
+        </div>
       </div>
+
+      {/* Bottom Slide Scrubber Bar — scrolls horizontally if many dots */}
+      {!inRecoveryMode && (
+        <div className="shrink-0 h-9 sm:h-10 w-full bg-white/90 backdrop-blur-sm ring-1 ring-slate-900/[0.04] overflow-x-auto">
+          <div className="h-full min-w-full w-fit mx-auto flex items-center justify-center gap-1.5 px-4">
+            {baseSlides.map((s, idx) => {
+              const active = idx === slideIndex;
+              const past = idx < slideIndex;
+              return (
+                <button
+                  key={`dot-${idx}-${s.kind}`}
+                  type="button"
+                  aria-label={`Go to slide ${idx + 1}: ${s.kind}`}
+                  onClick={() => goToSlide(idx)}
+                  className={`h-2 rounded-full transition-all duration-200 cursor-pointer shrink-0 ${
+                    active
+                      ? 'w-7 bg-slate-950'
+                      : past
+                      ? 'w-2.5 bg-emerald-500 hover:bg-emerald-600'
+                      : 'w-2 bg-slate-300 hover:bg-slate-400'
+                  }`}
+                />
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Slide-out Grammar Companion Drawer */}
+      <LessonGrammarDrawer
+        open={grammarDrawerOpen}
+        course={course}
+        activeLevel={lesson.level}
+        onClose={() => setGrammarDrawerOpen(false)}
+      />
     </div>
   );
 };

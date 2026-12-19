@@ -46,6 +46,7 @@ export interface QuizQuestion {
   type: QuizType;
   prompt: string;
   audioText?: string;
+  audioPhonetic?: string;
   sentenceWithBlank?: string;
   options: string[];
   correctIndex: number;

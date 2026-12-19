@@ -191,9 +191,10 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
   }, [activeCard?.id, mode]);
 
   const speakCard = useCallback(
-    (entry: {id: string; term: string}, rate = 1) => {
+    (entry: {id: string; term: string; phonetic?: string}, rate = 1) => {
       speakPhrase(entry.term, {
         lang: course.speechLang,
+        phonetic: entry.phonetic,
         rate,
         onStart: () => setSpeakingId(entry.id),
         onEnd: () => setSpeakingId(null),

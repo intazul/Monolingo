@@ -329,7 +329,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => speakPhrase(item.term, {lang: course.speechLang})}
+                        onClick={() => speakPhrase(item.term, {lang: course.speechLang, phonetic: item.phonetic})}
                         className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-900 hover:text-white text-slate-700 flex items-center justify-center transition-colors cursor-pointer"
                         title="Listen"
                         aria-label={`Listen to ${item.term}`}
@@ -340,7 +340,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                       <button
                         type="button"
                         onClick={() =>
-                          speakPhrase(item.term, {lang: course.speechLang, slow: true})
+                          speakPhrase(item.term, {lang: course.speechLang, phonetic: item.phonetic, slow: true})
                         }
                         className="px-2.5 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold tabular-nums whitespace-nowrap transition-colors cursor-pointer"
                         title="Listen slowly"
