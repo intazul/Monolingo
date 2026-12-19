@@ -312,48 +312,6 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             </button>
           </div>
 
-          {/* Dedicated Offline Languages Quick Button inside Settings */}
-          <button
-            type="button"
-            onClick={() => setActiveCategory('offline')}
-            className={`w-full px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-3 transition-all cursor-pointer ring-1 ${
-              activeCategory === 'offline'
-                ? 'bg-slate-950 text-white ring-slate-950 shadow-sm'
-                : 'bg-emerald-50/85 hover:bg-emerald-100/80 text-slate-900 ring-emerald-200/70'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span
-                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                  activeCategory === 'offline'
-                    ? 'bg-emerald-500 text-slate-950'
-                    : 'bg-emerald-600 text-white'
-                }`}
-              >
-                <HardDrive className="w-4 h-4" />
-              </span>
-              <div className="text-left min-w-0">
-                <div className="text-xs font-bold truncate">Offline Languages Vault</div>
-                <div
-                  className={`text-[10px] font-mono tabular-nums truncate ${
-                    activeCategory === 'offline' ? 'text-emerald-300' : 'text-emerald-800'
-                  }`}
-                >
-                  {downloadedIds.length}/{COURSES.length} saved on device
-                </div>
-              </div>
-            </div>
-            <span
-              className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-bold shrink-0 ${
-                activeCategory === 'offline'
-                  ? 'bg-white/15 text-white'
-                  : 'bg-white text-emerald-800 shadow-2xs'
-              }`}
-            >
-              {allSavedOffline ? 'All Ready' : 'Manage'}
-            </span>
-          </button>
-
           {/* Segmented Sub-Category Tabs */}
           <div
             role="tablist"
@@ -549,7 +507,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                     </div>
                   )}
 
-                  <div className="pt-1 border-t border-slate-100">
+                  <div className="empty:hidden pt-1 border-t border-slate-100">
                     <PWAInstallButton />
                   </div>
                 </div>

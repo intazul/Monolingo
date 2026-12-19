@@ -88,10 +88,5 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({compact = fal
 
   if (compact) return null;
 
-  return (
-    <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
-      <Smartphone className="w-4 h-4 text-emerald-600 shrink-0" />
-      <span>Offline service worker active · Use browser menu to install.</span>
-    </div>
-  );
+  return null;
 };
