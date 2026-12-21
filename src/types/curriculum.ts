@@ -109,6 +109,12 @@ export interface ReminderSettings {
   lastNotifiedDate: string | null;
 }
 
+export interface BlendPreset {
+  id: string;
+  name: string;
+  courseIds: string[];
+}
+
 export interface UserProgressState {
   activeCourseId: string;
   activeLevel: CEFRLevel;
@@ -124,6 +130,15 @@ export interface UserProgressState {
   completedPronunciations: string[]; // drill id
   lessonStars?: Record<string, number>; // `${courseId}:L${lessonNumber}` -> 1..3
   completedSideQuests?: string[]; // `${courseId}:SQ${unitNumber}`
+  blendCourseIds?: string[]; // 2+ languages learned simultaneously
+  blendEnabled?: boolean;
+  blendPresets?: BlendPreset[]; // Saved favorite language combos
+  blendCompletedIds?: string[]; // `${courseId}:L${stopNumber}` completed via Blend Mode
+  dailyPace?: 'baby' | 'steady' | 'deep'; // 2 / 4 / 6 words per round
+  trickyItemIds?: string[]; // `${courseId}::${term}` missed words for targeted review
+  lastBackupDate?: string | null; // YYYY-MM-DD of last JSON backup export
+  showPhonetics?: boolean; // Reading guide toggle moved to Settings
+  lessonFontScale?: 'sm' | 'md' | 'lg'; // Lesson text size moved to Settings
   flashcards: Record<string, FlashcardProgress>; // key: `${courseId}:${level}:${cardId}`
   quizHistory: QuizResultRecord[];
   reminders: ReminderSettings;

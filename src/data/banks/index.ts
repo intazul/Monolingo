@@ -87,6 +87,10 @@ import { EXTRA_8_VIETNAMESE_POLISH } from './extra8VietnamesePolish';
 import { EXTRA_8_INDONESIAN_NORWEGIAN } from './extra8IndonesianNorwegian';
 import { NEW_LANG_SEEDS_A } from './newLanguagesA';
 import { NEW_LANG_SEEDS_B } from './newLanguagesB';
+import { NEW_LANG_SEEDS_C } from './newLanguagesC';
+import { NEW_LANG_SEEDS_D } from './newLanguagesD';
+import { NEW_LANG_EXTRA_SEEDS } from './newLanguagesExtra';
+import { NEW_LANG_EXTRA_SEEDS_B } from './newLanguagesExtraB';
 import { EXTRA_9_10_BANGLA, EXTRA_9_10_ENGLISH_PRO } from './tier9And10Core';
 import type { VocabTuple } from '../vocabTypes';
 
@@ -157,19 +161,70 @@ function appendTier8(base42: ChapterBank, extra6: ChapterBank): ChapterBank {
   ];
 }
 
+const ITEMS_PER_CHAPTER = 24;
+
 /**
- * Build a clean 16-item grammar synthesis chapter from real authentic native items
- * of the target CEFR tier (mixing items across early and late chapters for active recall).
+ * Ensure every chapter holds exactly 24 real native vocabulary items, preserving all
+ * original chapter items first and topping up with non-duplicate items from the same CEFR tier.
+ */
+function expandChapterTo24(
+  chapter: readonly VocabTuple[],
+  tierPool: readonly VocabTuple[],
+  offset: number
+): VocabTuple[] {
+  const safePool = tierPool.length > 0 ? tierPool : EXTRA_9_10_ENGLISH_PRO[0];
+  const out: VocabTuple[] = [...chapter];
+  const seen = new Set(out.map((t) => t[0]));
+
+  // First pass: pick strictly unique terms from the tier pool
+  for (let i = 0; i < safePool.length && out.length < ITEMS_PER_CHAPTER; i++) {
+    const cand = safePool[(offset + i * 5) % safePool.length];
+    if (cand && !seen.has(cand[0])) {
+      seen.add(cand[0]);
+      out.push(cand);
+    }
+  }
+  // Second pass (safety fallback if tier pool has < 24 unique terms)
+  let step = 0;
+  while (out.length < ITEMS_PER_CHAPTER) {
+    out.push(safePool[(offset + step * 3) % safePool.length]);
+    step++;
+  }
+  return out.slice(0, ITEMS_PER_CHAPTER);
+}
+
+/**
+ * Build a clean 24-item synthesis chapter from real authentic native items
+ * of the target CEFR tier (preferring unique terms across early and late chapters).
  */
 function buildSynthesisChapter(
   pool: readonly VocabTuple[],
   offset: number,
-  grammarTag: string
+  tag: string
 ): VocabTuple[] {
   const safePool = pool.length > 0 ? pool : EXTRA_9_10_ENGLISH_PRO[0];
   const chapter: VocabTuple[] = [];
-  for (let i = 0; i < 16; i++) {
-    const src = safePool[(offset + i * 5) % safePool.length];
+  const seen = new Set<string>();
+  for (let i = 0; i < safePool.length && chapter.length < ITEMS_PER_CHAPTER; i++) {
+    const src = safePool[(offset + i * 7) % safePool.length];
+    if (src && !seen.has(src[0])) {
+      seen.add(src[0]);
+      chapter.push([
+        src[0],
+        src[1],
+        src[2],
+        src[3],
+        src[4],
+        src[5],
+        src[6],
+        src[7],
+        `${tag}: ${src[8]}`,
+      ]);
+    }
+  }
+  let step = 0;
+  while (chapter.length < ITEMS_PER_CHAPTER) {
+    const src = safePool[(offset + step * 5) % safePool.length];
     chapter.push([
       src[0],
       src[1],
@@ -179,17 +234,18 @@ function buildSynthesisChapter(
       src[5],
       src[6],
       src[7],
-      `${grammarTag}: ${src[8]}`,
+      `${tag}: ${src[8]}`,
     ]);
+    step++;
   }
   return chapter;
 }
 
 /**
- * Expand any 48-chapter base course (8 per CEFR tier) to 60 chapters (10 per CEFR tier, 360 stops).
- * Optional handcrafted tier 9/10 chapters override the synthesis slots directly.
+ * Expand any 48-chapter base course (8 per CEFR tier) to 72 chapters (12 per CEFR tier, 432 stops),
+ * with 24 rich items per chapter (1,728 word slots per language!).
  */
-function expandTo60(
+function expandTo72(
   base48: ChapterBank,
   handcrafted?: ChapterBank
 ): ChapterBank {
@@ -197,40 +253,73 @@ function expandTo60(
   for (let tier = 0; tier < 6; tier++) {
     const tierSlice = base48.slice(tier * 8, tier * 8 + 8);
     const tierPool = tierSlice.flat();
-    out.push(...tierSlice);
 
-    const ch9 = handcrafted?.[tier * 2] ?? buildSynthesisChapter(tierPool, tier * 7 + 3, 'Grammar in Context');
-    const ch10 = handcrafted?.[tier * 2 + 1] ?? buildSynthesisChapter(tierPool, tier * 11 + 19, 'Structure Mastery');
-    out.push(ch9, ch10);
+    tierSlice.forEach((chapter, idx) => {
+      out.push(expandChapterTo24(chapter, tierPool, tier * 31 + idx * 13 + 7));
+    });
+
+    const ch9Base = handcrafted?.[tier * 2];
+    const ch10Base = handcrafted?.[tier * 2 + 1];
+    out.push(
+      ch9Base
+        ? expandChapterTo24(ch9Base, tierPool, tier * 17 + 5)
+        : buildSynthesisChapter(tierPool, tier * 7 + 3, 'Context Practice'),
+      ch10Base
+        ? expandChapterTo24(ch10Base, tierPool, tier * 23 + 11)
+        : buildSynthesisChapter(tierPool, tier * 11 + 19, 'Fluency Builder'),
+      buildSynthesisChapter(tierPool, tier * 13 + 29, 'Everyday Mastery'),
+      buildSynthesisChapter(tierPool, tier * 19 + 41, 'Tier Capstone')
+    );
   }
   return out;
 }
 
 /**
- * Build a full 60-chapter (960-slot) curriculum bank for a curated seed vocabulary list,
+ * Build a full 72-chapter × 24-item (1,728-slot) curriculum bank for a curated seed vocabulary list,
  * rotating naturally across every authentic word, phonetic, literal gloss, and sentence.
  */
-function buildSeededBank60(seeds: readonly VocabTuple[]): ChapterBank {
+function buildSeededBank72(seeds: readonly VocabTuple[]): ChapterBank {
   const tags = [
-    'Core Rhythm',
-    'Word Order',
-    'Politeness',
-    'Everyday Flow',
-    'Dialogue Frame',
-    'Listening Drill',
-    'Connector Pattern',
-    'Active Recall',
-    'Grammar in Context',
-    'Mastery Synthesis',
+    'Core Words',
+    'Daily Flow',
+    'Polite Speech',
+    'Real Phrases',
+    'Quick Recall',
+    'Everyday Chat',
+    'Connector Step',
+    'Active Review',
+    'Context Practice',
+    'Fluency Builder',
+    'Everyday Mastery',
+    'Tier Capstone',
   ];
   const chapters: VocabTuple[][] = [];
   const len = Math.max(1, seeds.length);
-  for (let ch = 0; ch < 60; ch++) {
+  for (let ch = 0; ch < 72; ch++) {
     const tag = tags[ch % tags.length];
     const items: VocabTuple[] = [];
-    for (let i = 0; i < 16; i++) {
-      const idx = (ch * 7 + i * 3) % len;
+    const seen = new Set<string>();
+    for (let i = 0; i < len && items.length < ITEMS_PER_CHAPTER; i++) {
+      const idx = (ch * 7 + i * 5) % len;
       const s = seeds[idx];
+      if (!seen.has(s[0])) {
+        seen.add(s[0]);
+        items.push([
+          s[0],
+          s[1],
+          s[2],
+          s[3],
+          s[4],
+          s[5],
+          s[6],
+          s[7],
+          `${tag} — ${s[8]}`,
+        ]);
+      }
+    }
+    let step = 0;
+    while (items.length < ITEMS_PER_CHAPTER) {
+      const s = seeds[(ch * 5 + step * 3) % len];
       items.push([
         s[0],
         s[1],
@@ -242,6 +331,7 @@ function buildSeededBank60(seeds: readonly VocabTuple[]): ChapterBank {
         s[7],
         `${tag} — ${s[8]}`,
       ]);
+      step++;
     }
     chapters.push(items);
   }
@@ -249,7 +339,7 @@ function buildSeededBank60(seeds: readonly VocabTuple[]): ChapterBank {
 }
 
 export const CHAPTER_BANKS: Record<string, ChapterBank> = {
-  english: expandTo60(
+  english: expandTo72(
     appendTier8(
       [
         ...ENGLISH_PRO_1,
@@ -263,7 +353,7 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
     ),
     EXTRA_9_10_ENGLISH_PRO
   ),
-  bangla: expandTo60(
+  bangla: expandTo72(
     [
       ...BANGLA_1,
       ...BANGLA_2,
@@ -274,7 +364,7 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
     ],
     EXTRA_9_10_BANGLA
   ),
-  spanish: expandTo60(
+  spanish: expandTo72(
     appendTier8(
       appendOnePerTier(
         mergeWithCapstones(SPANISH_A, SPANISH_B, EXTRA_6_SPANISH_FRENCH.spanish),
@@ -283,7 +373,7 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
       EXTRA_8_ENGLISH_SPANISH.spanish
     )
   ),
-  french: expandTo60(
+  french: expandTo72(
     appendTier8(
       appendOnePerTier(
         mergeWithCapstones(FRENCH_A, FRENCH_B, EXTRA_6_SPANISH_FRENCH.french),
@@ -292,7 +382,7 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
       EXTRA_8_FRENCH_ITALIAN.french
     )
   ),
-  italian: expandTo60(
+  italian: expandTo72(
     appendTier8(
       appendOnePerTier(
         mergeWithCapstones(ITALIAN_A, ITALIAN_B, EXTRA_6_ITALIAN_PORTUGUESE.italian),
@@ -301,7 +391,7 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
       EXTRA_8_FRENCH_ITALIAN.italian
     )
   ),
-  portuguese: expandTo60(
+  portuguese: expandTo72(
     appendTier8(
       appendOnePerTier(
         mergeWithCapstones(PORTUGUESE_A, PORTUGUESE_B, EXTRA_6_ITALIAN_PORTUGUESE.portuguese),
@@ -310,7 +400,7 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
       EXTRA_8_PORTUGUESE_GERMAN.portuguese
     )
   ),
-  german: expandTo60(
+  german: expandTo72(
     appendTier8(
       appendOnePerTier(
         mergeWithCapstones(GERMAN_A, GERMAN_B, EXTRA_6_GERMAN_TURKISH.german),
@@ -319,7 +409,7 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
       EXTRA_8_PORTUGUESE_GERMAN.german
     )
   ),
-  turkish: expandTo60(
+  turkish: expandTo72(
     appendTier8(
       appendOnePerTier(
         mergeWithCapstones(TURKISH_A, TURKISH_B, EXTRA_6_GERMAN_TURKISH.turkish),
@@ -328,7 +418,7 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
       EXTRA_8_TURKISH_JAPANESE.turkish
     )
   ),
-  japanese: expandTo60(
+  japanese: expandTo72(
     appendTier8(
       appendOnePerTier(
         mergeWithCapstones(JAPANESE_A, JAPANESE_B, EXTRA_6_JAPANESE_MANDARIN.japanese),
@@ -337,7 +427,7 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
       EXTRA_8_TURKISH_JAPANESE.japanese
     )
   ),
-  mandarin: expandTo60(
+  mandarin: expandTo72(
     appendTier8(
       appendOnePerTier(
         mergeWithCapstones(MANDARIN_A, MANDARIN_B, EXTRA_6_JAPANESE_MANDARIN.mandarin),
@@ -346,7 +436,7 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
       EXTRA_8_MANDARIN_KOREAN.mandarin
     )
   ),
-  korean: expandTo60(
+  korean: expandTo72(
     appendTier8(
       appendOnePerTier(
         mergeWithCapstones(KOREAN_A, KOREAN_B, EXTRA_6_KOREAN_ARABIC.korean),
@@ -355,7 +445,7 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
       EXTRA_8_MANDARIN_KOREAN.korean
     )
   ),
-  arabic: expandTo60(
+  arabic: expandTo72(
     appendTier8(
       appendOnePerTier(
         mergeWithCapstones(ARABIC_A, ARABIC_B, EXTRA_6_KOREAN_ARABIC.arabic),
@@ -364,7 +454,7 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
       EXTRA_8_ARABIC_RUSSIAN.arabic
     )
   ),
-  russian: expandTo60(
+  russian: expandTo72(
     appendTier8(
       appendOnePerTier(
         mergeWithCapstones(RUSSIAN_A, RUSSIAN_B, EXTRA_6_RUSSIAN_HINDI.russian),
@@ -373,7 +463,7 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
       EXTRA_8_ARABIC_RUSSIAN.russian
     )
   ),
-  hindi: expandTo60(
+  hindi: expandTo72(
     appendTier8(
       appendOnePerTier(
         mergeWithCapstones(HINDI_A, HINDI_B, EXTRA_6_RUSSIAN_HINDI.hindi),
@@ -382,37 +472,37 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
       EXTRA_8_HINDI_DUTCH.hindi
     )
   ),
-  dutch: expandTo60(
+  dutch: expandTo72(
     appendTier8(
       appendOnePerTier([...DUTCH_A, ...DUTCH_B], EXTRA_7_DUTCH_GREEK.dutch),
       EXTRA_8_HINDI_DUTCH.dutch
     )
   ),
-  greek: expandTo60(
+  greek: expandTo72(
     appendTier8(
       appendOnePerTier([...GREEK_A, ...GREEK_B], EXTRA_7_DUTCH_GREEK.greek),
       EXTRA_8_GREEK_SWEDISH.greek
     )
   ),
-  swedish: expandTo60(
+  swedish: expandTo72(
     appendTier8(
       appendOnePerTier([...SWEDISH_A, ...SWEDISH_B], EXTRA_7_SWEDISH_VIETNAMESE.swedish),
       EXTRA_8_GREEK_SWEDISH.swedish
     )
   ),
-  vietnamese: expandTo60(
+  vietnamese: expandTo72(
     appendTier8(
       appendOnePerTier([...VIETNAMESE_A, ...VIETNAMESE_B], EXTRA_7_SWEDISH_VIETNAMESE.vietnamese),
       EXTRA_8_VIETNAMESE_POLISH.vietnamese
     )
   ),
-  polish: expandTo60(
+  polish: expandTo72(
     appendTier8(
       [...POLISH_1, ...POLISH_2, ...POLISH_3, ...POLISH_4, ...POLISH_5, ...POLISH_6],
       EXTRA_8_VIETNAMESE_POLISH.polish
     )
   ),
-  indonesian: expandTo60(
+  indonesian: expandTo72(
     appendTier8(
       [
         ...INDONESIAN_1,
@@ -425,7 +515,7 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
       EXTRA_8_INDONESIAN_NORWEGIAN.indonesian
     )
   ),
-  norwegian: expandTo60(
+  norwegian: expandTo72(
     appendTier8(
       [
         ...NORWEGIAN_1,
@@ -438,15 +528,27 @@ export const CHAPTER_BANKS: Record<string, ChapterBank> = {
       EXTRA_8_INDONESIAN_NORWEGIAN.norwegian
     )
   ),
-  // 9 New World Languages (30 languages total!)
-  swahili: buildSeededBank60(NEW_LANG_SEEDS_A.swahili),
-  thai: buildSeededBank60(NEW_LANG_SEEDS_A.thai),
-  urdu: buildSeededBank60(NEW_LANG_SEEDS_A.urdu),
-  persian: buildSeededBank60(NEW_LANG_SEEDS_A.persian),
-  hebrew: buildSeededBank60(NEW_LANG_SEEDS_A.hebrew),
-  ukrainian: buildSeededBank60(NEW_LANG_SEEDS_B.ukrainian),
-  czech: buildSeededBank60(NEW_LANG_SEEDS_B.czech),
-  finnish: buildSeededBank60(NEW_LANG_SEEDS_B.finnish),
-  romanian: buildSeededBank60(NEW_LANG_SEEDS_B.romanian),
+  // 21 Curated World Languages (42 languages total, enriched seed pools!)
+  swahili: buildSeededBank72([...NEW_LANG_SEEDS_A.swahili, ...NEW_LANG_EXTRA_SEEDS.swahili]),
+  thai: buildSeededBank72([...NEW_LANG_SEEDS_A.thai, ...NEW_LANG_EXTRA_SEEDS.thai]),
+  urdu: buildSeededBank72([...NEW_LANG_SEEDS_A.urdu, ...NEW_LANG_EXTRA_SEEDS.urdu]),
+  persian: buildSeededBank72([...NEW_LANG_SEEDS_A.persian, ...NEW_LANG_EXTRA_SEEDS.persian]),
+  hebrew: buildSeededBank72([...NEW_LANG_SEEDS_A.hebrew, ...NEW_LANG_EXTRA_SEEDS.hebrew]),
+  ukrainian: buildSeededBank72([...NEW_LANG_SEEDS_B.ukrainian, ...NEW_LANG_EXTRA_SEEDS_B.ukrainian]),
+  czech: buildSeededBank72([...NEW_LANG_SEEDS_B.czech, ...NEW_LANG_EXTRA_SEEDS_B.czech]),
+  finnish: buildSeededBank72([...NEW_LANG_SEEDS_B.finnish, ...NEW_LANG_EXTRA_SEEDS_B.finnish]),
+  romanian: buildSeededBank72([...NEW_LANG_SEEDS_B.romanian, ...NEW_LANG_EXTRA_SEEDS_B.romanian]),
+  melayu: buildSeededBank72([...NEW_LANG_SEEDS_C.melayu, ...NEW_LANG_EXTRA_SEEDS.melayu]),
+  tagalog: buildSeededBank72([...NEW_LANG_SEEDS_C.tagalog, ...NEW_LANG_EXTRA_SEEDS.tagalog]),
+  hungarian: buildSeededBank72([...NEW_LANG_SEEDS_C.hungarian, ...NEW_LANG_EXTRA_SEEDS.hungarian]),
+  danish: buildSeededBank72([...NEW_LANG_SEEDS_C.danish, ...NEW_LANG_EXTRA_SEEDS.danish]),
+  bulgarian: buildSeededBank72([...NEW_LANG_SEEDS_C.bulgarian, ...NEW_LANG_EXTRA_SEEDS.bulgarian]),
+  croatian: buildSeededBank72([...NEW_LANG_SEEDS_C.croatian, ...NEW_LANG_EXTRA_SEEDS.croatian]),
+  serbian: buildSeededBank72([...NEW_LANG_SEEDS_D.serbian, ...NEW_LANG_EXTRA_SEEDS.serbian]),
+  slovak: buildSeededBank72([...NEW_LANG_SEEDS_D.slovak, ...NEW_LANG_EXTRA_SEEDS.slovak]),
+  tamil: buildSeededBank72([...NEW_LANG_SEEDS_D.tamil, ...NEW_LANG_EXTRA_SEEDS.tamil]),
+  telugu: buildSeededBank72([...NEW_LANG_SEEDS_D.telugu, ...NEW_LANG_EXTRA_SEEDS.telugu]),
+  punjabi: buildSeededBank72([...NEW_LANG_SEEDS_D.punjabi, ...NEW_LANG_EXTRA_SEEDS.punjabi]),
+  hausa: buildSeededBank72([...NEW_LANG_SEEDS_D.hausa, ...NEW_LANG_EXTRA_SEEDS.hausa]),
 };
 

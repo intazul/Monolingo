@@ -9,18 +9,15 @@ import {
   Edit3,
   Eye,
   Grid,
-  Headphones,
   Keyboard,
   Layers,
   List,
   RotateCcw,
   Search,
   Sparkles,
-  Volume2,
 } from 'lucide-react';
 import type {DeepLesson} from '../data/deepLessons';
 import type {LanguageCourse} from '../types/curriculum';
-import {playFeedbackTone, speakPhrase} from '../utils/audioSpeech';
 import {
   getCourseMemoryItems,
   getCourseRetentionStats,
@@ -33,13 +30,16 @@ import {
   type MemoryVaultEntry,
 } from '../utils/srsMemory';
 
-type StudioMode = 'flip' | 'type' | 'audio' | 'match' | 'list';
-type FilterKind = 'all' | 'due' | 'pinned' | LeitnerBucket;
+type StudioMode = 'flip' | 'type' | 'match' | 'list';
+type FilterKind = 'all' | 'due' | 'pinned' | 'tricky' | LeitnerBucket;
 
 interface MemoryReviewViewProps {
   course: LanguageCourse;
   lessons: DeepLesson[];
   memoryVault: Record<string, MemoryVaultEntry>;
+  trickyTerms?: string[];
+  onClearTrickyWord?: (term: string) => void;
+  onClearAllTricky?: () => void;
   onReviewEntry: (entryId: string, rating: MemoryRating) => void;
   onToggleBookmark: (item: MemoryItemSeed) => void;
   onSaveNote: (item: MemoryItemSeed, note: string) => void;
@@ -80,6 +80,9 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
   course,
   lessons,
   memoryVault,
+  trickyTerms = [],
+  onClearTrickyWord,
+  onClearAllTricky,
   onReviewEntry,
   onToggleBookmark,
   onSaveNote,
@@ -88,6 +91,7 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
   onBackToDashboard,
   onStartRoadMap,
 }) => {
+  const trickySet = useMemo(() => new Set(trickyTerms), [trickyTerms]);
   const allItems = useMemo(
     () => getCourseMemoryItems(memoryVault, course.id),
     [memoryVault, course.id]
@@ -120,7 +124,6 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
   const [mode, setMode] = useState<StudioMode>('flip');
   const [filter, setFilter] = useState<FilterKind>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [sessionReviewed, setSessionReviewed] = useState(0);
 
   // Flip mode state
@@ -134,9 +137,6 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
   const [typeInput, setTypeInput] = useState('');
   const [typeHintCount, setTypeHintCount] = useState(0);
   const [typeOutcome, setTypeOutcome] = useState<'idle' | 'correct' | 'revealed'>('idle');
-
-  // Blind audio drill state
-  const [audioChoicePicked, setAudioChoicePicked] = useState<string | null>(null);
 
   // Match Pairs game state
   const [matchRound, setMatchRound] = useState(0);
@@ -152,12 +152,18 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
   const [listEditId, setListEditId] = useState<string | null>(null);
   const [listNoteDraft, setListNoteDraft] = useState('');
 
+  const trickyVaultCount = useMemo(
+    () => allItems.filter((it) => trickySet.has(it.term)).length,
+    [allItems, trickySet]
+  );
+
   const filteredItems = useMemo(() => {
     const now = Date.now();
     const q = searchQuery.trim().toLowerCase();
     return allItems.filter((item) => {
       if (filter === 'due' && item.nextReviewAt > now) return false;
       if (filter === 'pinned' && !item.bookmarked) return false;
+      if (filter === 'tricky' && !trickySet.has(item.term)) return false;
       if (
         (filter === 'new' ||
           filter === 'learning' ||
@@ -175,10 +181,26 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
         (item.personalNote ?? '').toLowerCase().includes(q)
       );
     });
-  }, [allItems, filter, searchQuery]);
+  }, [allItems, filter, searchQuery, trickySet]);
 
   const safeIndex = filteredItems.length > 0 ? cardIndex % filteredItems.length : 0;
   const activeCard = filteredItems[safeIndex] ?? null;
+
+  const specialCharChips = useMemo(() => {
+    if (!activeCard) return [];
+    const seen = new Set<string>();
+    const chars: string[] = [];
+    for (const ch of Array.from(activeCard.term)) {
+      if (ch.trim().length === 0) continue;
+      if (/[.,!?;:'"¿¡\-–—()[\]/]/.test(ch)) continue;
+      if (ch.charCodeAt(0) > 127 && !seen.has(ch)) {
+        seen.add(ch);
+        chars.push(ch);
+      }
+      if (chars.length >= 14) break;
+    }
+    return chars;
+  }, [activeCard]);
 
   useEffect(() => {
     setIsFlipped(false);
@@ -187,31 +209,7 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
     setTypeInput('');
     setTypeHintCount(0);
     setTypeOutcome('idle');
-    setAudioChoicePicked(null);
   }, [activeCard?.id, mode]);
-
-  const speakCard = useCallback(
-    (entry: {id: string; term: string; phonetic?: string}, rate = 1) => {
-      speakPhrase(entry.term, {
-        lang: course.speechLang,
-        phonetic: entry.phonetic,
-        rate,
-        onStart: () => setSpeakingId(entry.id),
-        onEnd: () => setSpeakingId(null),
-      });
-    },
-    [course.speechLang]
-  );
-
-  // Auto-play audio when entering Blind Audio card
-  useEffect(() => {
-    if (mode === 'audio' && activeCard) {
-      const timer = window.setTimeout(() => {
-        speakCard(activeCard, 0.95);
-      }, 140);
-      return () => window.clearTimeout(timer);
-    }
-  }, [mode, activeCard?.id, speakCard]);
 
   const stepCard = useCallback(
     (delta: number) => {
@@ -220,7 +218,6 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
       setTypeInput('');
       setTypeHintCount(0);
       setTypeOutcome('idle');
-      setAudioChoicePicked(null);
       setCardDirection(delta < 0 ? 'back' : 'forward');
       setCardIndex((prev) =>
         filteredItems.length > 1
@@ -239,12 +236,9 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
     (entry: MemoryVaultEntry, rating: MemoryRating) => {
       onReviewEntry(entry.id, rating);
       setSessionReviewed((n) => n + 1);
-      if (rating === 'again') {
-        playFeedbackTone('retry');
-      } else {
+      if (rating !== 'again') {
         const xp = rating === 'easy' ? 7 : rating === 'good' ? 5 : 3;
         onAwardXP(xp);
-        playFeedbackTone('success');
       }
       advanceCard();
     },
@@ -291,9 +285,6 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         stepCard(1);
-      } else if (e.key.toLowerCase() === 'r') {
-        e.preventDefault();
-        speakCard(activeCard, 1);
       } else if (e.key.toLowerCase() === 'b') {
         e.preventDefault();
         onToggleBookmark(activeCard);
@@ -306,7 +297,7 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mode, activeCard, editingNote, isFlipped, speakCard, onToggleBookmark, handleGrade, stepCard]);
+  }, [mode, activeCard, editingNote, isFlipped, onToggleBookmark, handleGrade, stepCard]);
 
   // Type-to-recall handler
   const handleCheckTyped = (e: React.FormEvent) => {
@@ -319,28 +310,13 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
 
     if (attempt === targetNorm || (phoneticNorm && attempt === phoneticNorm)) {
       setTypeOutcome('correct');
-      playFeedbackTone('success');
-      speakCard(activeCard, 1);
       onReviewEntry(activeCard.id, typeHintCount > 0 ? 'hard' : 'good');
       onAwardXP(typeHintCount > 0 ? 4 : 8);
       setSessionReviewed((n) => n + 1);
     } else {
-      playFeedbackTone('retry');
       setTypeHintCount((c) => c + 1);
     }
   };
-
-  // Blind audio 4-choice options
-  const audioOptions = useMemo(() => {
-    if (!activeCard) return [];
-    const pool = [
-      ...allItems.map((i) => i.translation),
-      ...starterSeeds.map((s) => s.translation),
-    ].filter((t) => t !== activeCard.translation);
-    const uniqueDistractors = Array.from(new Set(pool)).slice(0, 12);
-    const picked = shuffleArr(uniqueDistractors).slice(0, 3);
-    return shuffleArr([activeCard.translation, ...picked]);
-  }, [activeCard?.id, allItems.length, starterSeeds.length]);
 
   // Match Pairs pool (6 pairs)
   const matchPairs = useMemo(() => {
@@ -390,7 +366,6 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
     if (matchCompleted && !matchRewarded) {
       setMatchRewarded(true);
       onAwardXP(15);
-      playFeedbackTone('complete');
     }
   }, [matchCompleted, matchRewarded, onAwardXP]);
 
@@ -411,9 +386,6 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
       setSelectedTileUid(null);
       return;
     }
-    if (tile.side === 'term') {
-      speakPhrase(tile.label, {lang: course.speechLang});
-    }
     if (!selectedTileUid) {
       setSelectedTileUid(tile.uid);
       return;
@@ -430,12 +402,10 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
     if (first.pairId === tile.pairId) {
       setMatchedPairIds((prev) => [...prev, tile.pairId]);
       setSelectedTileUid(null);
-      playFeedbackTone('success');
     } else {
       setMatchMistakes((m) => m + 1);
       setWrongFlashUids([first.uid, tile.uid]);
       setSelectedTileUid(null);
-      playFeedbackTone('retry');
       window.setTimeout(() => setWrongFlashUids([]), 520);
     }
   };
@@ -443,6 +413,7 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
   const filterChips: {id: FilterKind; label: string; count: number}[] = [
     {id: 'all', label: 'All', count: allItems.length},
     {id: 'due', label: 'Due Now', count: stats.dueCount},
+    {id: 'tricky', label: 'Tricky', count: trickyVaultCount},
     {id: 'pinned', label: 'Pinned', count: stats.bookmarkedCount},
     {id: 'new', label: 'New', count: bucketCounts.new},
     {id: 'learning', label: 'Learning', count: bucketCounts.learning},
@@ -453,7 +424,6 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
   const modeButtons: {id: StudioMode; label: string; icon: React.ReactNode}[] = [
     {id: 'flip', label: 'Flip Deck', icon: <Layers className="w-3.5 h-3.5" />},
     {id: 'type', label: 'Type Recall', icon: <Keyboard className="w-3.5 h-3.5" />},
-    {id: 'audio', label: 'Blind Audio', icon: <Headphones className="w-3.5 h-3.5" />},
     {id: 'match', label: 'Match Pairs', icon: <Grid className="w-3.5 h-3.5" />},
     {id: 'list', label: 'All Cards', icon: <List className="w-3.5 h-3.5" />},
   ];
@@ -574,6 +544,15 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
                 </button>
               );
             })}
+            {filter === 'tricky' && trickyTerms.length > 0 && onClearAllTricky && (
+              <button
+                type="button"
+                onClick={onClearAllTricky}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 whitespace-nowrap shrink-0 cursor-pointer ml-1"
+              >
+                Clear tricky
+              </button>
+            )}
           </div>
         )}
 
@@ -770,22 +749,16 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => speakCard(activeCard, 1)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-800 font-sans text-xs font-semibold cursor-pointer"
-                  >
-                    <Volume2 className="w-3.5 h-3.5" />
-                    <span>{speakingId === activeCard.id ? 'Speaking' : 'Listen'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => speakCard(activeCard, 0.72)}
-                    className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-mono text-[11px] font-semibold cursor-pointer"
-                    title="Slow pronunciation"
-                  >
-                    0.7x
-                  </button>
+                  {trickySet.has(activeCard.term) && onClearTrickyWord && (
+                    <button
+                      type="button"
+                      onClick={() => onClearTrickyWord(activeCard.term)}
+                      title="Mark mastered and remove from Tricky list"
+                      className="px-2.5 py-1 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] font-semibold cursor-pointer"
+                    >
+                      Tricky ×
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onToggleBookmark(activeCard)}
@@ -835,7 +808,7 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
                     <span>Reveal Answer</span>
                   </button>
                   <div className="text-[11px] font-mono text-slate-400">
-                    Space flip · R audio · B pin
+                    Space flip · B pin
                   </div>
                 </div>
               ) : (
@@ -1017,9 +990,28 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
                   value={typeInput}
                   disabled={typeOutcome !== 'idle'}
                   onChange={(e) => setTypeInput(e.target.value)}
+                  dir={course.rtl ? 'rtl' : 'ltr'}
                   placeholder={`Type "${course.name}" phrase or /phonetic/...`}
                   className="w-full px-4 py-3 rounded-2xl bg-slate-50 text-sm sm:text-base font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
                 />
+
+                {typeOutcome === 'idle' && specialCharChips.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mr-0.5">
+                      Quick chars:
+                    </span>
+                    {specialCharChips.map((ch) => (
+                      <button
+                        key={ch}
+                        type="button"
+                        onClick={() => setTypeInput((prev) => prev + ch)}
+                        className="min-w-[30px] h-7 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold transition-colors cursor-pointer"
+                      >
+                        {ch}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {typeOutcome === 'idle' ? (
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1036,7 +1028,6 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
                         onClick={() => {
                           setTypeOutcome('revealed');
                           onReviewEntry(activeCard.id, 'again');
-                          speakCard(activeCard, 0.9);
                         }}
                         className="px-3.5 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
                       >
@@ -1079,125 +1070,8 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
               </form>
             </div>
           </div>
-        ) : mode === 'audio' && activeCard ? (
-          /* MODE 3: BLIND AUDIO DRILL */
-          <div
-            key={`audio-${activeCard.id}-${safeIndex}`}
-            className={`max-w-2xl mx-auto ${
-              cardDirection === 'back' ? 'animate-slide-backward' : 'animate-slide-forward'
-            }`}
-          >
-            <div className="rounded-[28px] bg-white ring-1 ring-slate-900/[0.05] shadow-[0_22px_56px_-14px_rgba(15,23,42,0.09)] p-6 sm:p-8 space-y-5">
-              <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => stepCard(-1)}
-                    disabled={filteredItems.length <= 1}
-                    aria-label="Previous audio card"
-                    className="w-6 h-6 rounded-full bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-600 flex items-center justify-center cursor-pointer"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                  </button>
-                  <span className="tabular-nums px-1">
-                    Listening {safeIndex + 1}/{filteredItems.length}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => stepCard(1)}
-                    disabled={filteredItems.length <= 1}
-                    aria-label="Next audio card"
-                    className="w-6 h-6 rounded-full bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-600 flex items-center justify-center cursor-pointer"
-                  >
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <span>Ear-first recognition</span>
-              </div>
-
-              <div className="py-3 flex flex-col items-center gap-3">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => speakCard(activeCard, 1)}
-                    className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-sky-600 to-teal-600 hover:from-sky-700 hover:to-teal-700 text-white text-sm font-semibold shadow-sm cursor-pointer"
-                  >
-                    <Volume2 className="w-4 h-4" />
-                    <span>{speakingId === activeCard.id ? 'Playing…' : 'Play Phrase'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => speakCard(activeCard, 0.7)}
-                    className="px-4 py-3 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-mono font-bold cursor-pointer"
-                  >
-                    0.7x Slow
-                  </button>
-                </div>
-
-                {audioChoicePicked && (
-                  <div className="text-center pt-1">
-                    <div
-                      className="font-display text-2xl font-bold text-slate-900"
-                      dir={course.rtl ? 'rtl' : 'ltr'}
-                    >
-                      {activeCard.term}
-                    </div>
-                    <div className="text-xs font-mono text-sky-700">/{activeCard.phonetic}/</div>
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {audioOptions.map((opt) => {
-                  const isCorrect = opt === activeCard.translation;
-                  const isPicked = audioChoicePicked === opt;
-                  let cls =
-                    'bg-slate-50 hover:bg-sky-50 text-slate-800 shadow-[0_2px_10px_rgba(15,23,42,0.04)]';
-                  if (audioChoicePicked) {
-                    if (isCorrect) cls = 'bg-emerald-600 text-white shadow-sm';
-                    else if (isPicked) cls = 'bg-rose-100 text-rose-800';
-                    else cls = 'bg-slate-50 text-slate-400';
-                  }
-                  return (
-                    <button
-                      key={opt}
-                      type="button"
-                      disabled={Boolean(audioChoicePicked)}
-                      onClick={() => {
-                        setAudioChoicePicked(opt);
-                        const ok = opt === activeCard.translation;
-                        onReviewEntry(activeCard.id, ok ? 'good' : 'again');
-                        setSessionReviewed((n) => n + 1);
-                        if (ok) {
-                          onAwardXP(6);
-                          playFeedbackTone('success');
-                        } else {
-                          playFeedbackTone('retry');
-                        }
-                      }}
-                      className={`p-3.5 rounded-2xl text-left text-xs sm:text-sm font-semibold transition-all cursor-pointer ${cls}`}
-                    >
-                      {opt}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {audioChoicePicked && (
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={advanceCard}
-                    className="px-5 py-2 rounded-full bg-slate-900 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    Next Audio Card
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
         ) : (
-          /* MODE 5: BROWSE ALL SAVED CARDS */
+          /* MODE 4: BROWSE ALL SAVED CARDS */
           <div key="mode-list" className="grid grid-cols-1 md:grid-cols-2 gap-3.5 animate-panel-reveal">
             {filteredItems.map((entry) => {
               const isDue = entry.nextReviewAt <= Date.now();
@@ -1233,14 +1107,6 @@ export const MemoryReviewView: React.FC<MemoryReviewViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => speakCard(entry, 1)}
-                        className="p-2 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-700 cursor-pointer"
-                        title="Listen"
-                      >
-                        <Volume2 className="w-3.5 h-3.5" />
-                      </button>
                       <button
                         type="button"
                         onClick={() => onToggleBookmark(entry)}

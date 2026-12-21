@@ -31,7 +31,7 @@ export type VocabTuple = readonly [
   note: string,
 ];
 
-export type ChapterBank = readonly VocabTuple[][]; // 60 chapters × 16 items each
+export type ChapterBank = readonly VocabTuple[][]; // 72 chapters × 24 items each
 
 export interface ChapterTopicMeta {
   unitNumber: number;
@@ -44,9 +44,9 @@ export interface ChapterTopicMeta {
   lessonFocus: readonly [string, string, string, string];
 }
 
-export const CHAPTERS_PER_LEVEL = 10;
-export const TOTAL_CHAPTERS = 60;
-export const TOTAL_STOPS = TOTAL_CHAPTERS * 6; // 360 stops per language
+export const CHAPTERS_PER_LEVEL = 12;
+export const TOTAL_CHAPTERS = 72;
+export const TOTAL_STOPS = TOTAL_CHAPTERS * 6; // 432 stops per language
 
 const BASE_42_CHAPTER_TOPICS: readonly ChapterTopicMeta[] = [
   // ======================== A1 (Chapters 1–7) ========================
@@ -674,10 +674,140 @@ const EXTRA_9_10_STANDARD_TOPICS: readonly ChapterTopicMeta[] = [
   },
 ];
 
-function interleaveTier10(
+const EXTRA_11_12_STANDARD_TOPICS: readonly ChapterTopicMeta[] = [
+  // A1 Ch 11–12
+  {
+    unitNumber: 11,
+    level: 'A1',
+    unitTitle: 'Colors, Shapes & Everyday Details',
+    grammarTitle: 'Describing Objects Clearly',
+    grammarRule: 'Pair simple color and size words right next to everyday nouns.',
+    scene: 'market',
+    lessonTitles: ['Bright, Dark, Warm & Soft Colors', 'Round, Square, Small & Large', 'Simple Object Pairs', 'Picking Items in a Shop'],
+    lessonFocus: ['Color Words', 'Size & Shape', 'Noun Pairs', 'Shop Chat'],
+  },
+  {
+    unitNumber: 12,
+    level: 'A1',
+    unitTitle: 'Feelings, Moods & Quick Replies',
+    grammarTitle: 'Sharing How You Feel Simply',
+    grammarRule: 'Use short mood words with calm everyday openers to connect warmly.',
+    scene: 'greetings',
+    lessonTitles: ['Happy, Calm, Tired & Busy', 'Ready, Excited, Hungry & Kind', 'Friendly Mood Pairs', 'A1 Everyday Check-In'],
+    lessonFocus: ['Basic Moods', 'Daily States', 'Mood Pairs', 'A1 Finale'],
+  },
+  // A2 Ch 23–24
+  {
+    unitNumber: 23,
+    level: 'A2',
+    unitTitle: 'Local Neighbors & Community Life',
+    grammarTitle: 'Warm Everyday Courtesy',
+    grammarRule: 'Combine polite location words with simple favors and greetings.',
+    scene: 'city',
+    lessonTitles: ['Neighbor, Street, Park & Library', 'Borrow, Lend, Visit & Share', 'Community Phrases', 'Chatting With a Neighbor'],
+    lessonFocus: ['Local Places', 'Kind Actions', 'Everyday Pairs', 'Street Chat'],
+  },
+  {
+    unitNumber: 24,
+    level: 'A2',
+    unitTitle: 'Festivals, Gifts & Celebrations',
+    grammarTitle: 'Sending Warm Wishes',
+    grammarRule: 'Use short celebratory phrases naturally for birthdays, visits, and holidays.',
+    scene: 'greetings',
+    lessonTitles: ['Gift, Guest, Feast & Music', 'Celebrate, Welcome, Thank & Wish', 'Holiday Greeting Pairs', 'A2 Celebration Finale'],
+    lessonFocus: ['Festival Words', 'Wish Verbs', 'Warm Pairs', 'A2 Finale'],
+  },
+  // B1 Ch 35–36
+  {
+    unitNumber: 35,
+    level: 'B1',
+    unitTitle: 'Cooking, Recipes & Shared Meals',
+    grammarTitle: 'Giving Simple Step-by-Step Instructions',
+    grammarRule: 'Order steps gently using first, next, then, and finally.',
+    scene: 'cafe',
+    lessonTitles: ['Spice, Herb, Pan & Fresh Produce', 'Slice, Mix, Simmer & Taste', 'Kitchen Flow Pairs', 'Sharing a Favorite Dish'],
+    lessonFocus: ['Kitchen Nouns', 'Cooking Verbs', 'Step Pairs', 'Dinner Chat'],
+  },
+  {
+    unitNumber: 36,
+    level: 'B1',
+    unitTitle: 'Learning Habits & Personal Goals',
+    grammarTitle: 'Talking About Steady Progress',
+    grammarRule: 'Link small daily actions to future goals with calm time words.',
+    scene: 'study',
+    lessonTitles: ['Habit, Focus, Practice & Skill', 'Improve, Notice, Build & Continue', 'Growth Phrase Pairs', 'B1 Fluency Milestone'],
+    lessonFocus: ['Goal Nouns', 'Growth Verbs', 'Habit Pairs', 'B1 Finale'],
+  },
+  // B2 Ch 47–48
+  {
+    unitNumber: 47,
+    level: 'B2',
+    unitTitle: 'Design, Cities & Modern Living',
+    grammarTitle: 'Comparing Options With Balance',
+    grammarRule: 'Weigh comfort, space, and practicality cleanly in everyday speech.',
+    scene: 'city',
+    lessonTitles: ['Space, Transit, Light & Comfort', 'Compare, Prefer, Adapt & Balance', 'Urban Life Pairs', 'Discussing City Design'],
+    lessonFocus: ['City Nouns', 'Comparison Verbs', 'Design Pairs', 'City Talk'],
+  },
+  {
+    unitNumber: 48,
+    level: 'B2',
+    unitTitle: 'Teamwork, Feedback & Collaboration',
+    grammarTitle: 'Speaking Clearly & Kindly at Work',
+    grammarRule: 'Pair direct observations with supportive next steps.',
+    scene: 'executive',
+    lessonTitles: ['Role, Support, Deadline & Feedback', 'Clarify, Suggest, Align & Follow Up', 'Team Phrase Pairs', 'B2 Collaboration Finale'],
+    lessonFocus: ['Team Nouns', 'Work Verbs', 'Sync Pairs', 'B2 Finale'],
+  },
+  // C1 Ch 59–60
+  {
+    unitNumber: 59,
+    level: 'C1',
+    unitTitle: 'Public Speaking & Clear Storytelling',
+    grammarTitle: 'Structuring Strong Opening & Closing Lines',
+    grammarRule: 'Use calm pauses, contrast, and crisp summary phrases for impact.',
+    scene: 'executive',
+    lessonTitles: ['Theme, Insight, Tone & Impact', 'Frame, Highlight, Connect & Close', 'Speaking Craft Pairs', 'Short Talk Delivery'],
+    lessonFocus: ['Speech Nouns', 'Stage Verbs', 'Rhetoric Pairs', 'Keynote Chat'],
+  },
+  {
+    unitNumber: 60,
+    level: 'C1',
+    unitTitle: 'Heritage, History & Shared Stories',
+    grammarTitle: 'Nuanced Cultural Expression',
+    grammarRule: 'Discuss traditions respectfully with precise time and perspective markers.',
+    scene: 'study',
+    lessonTitles: ['Tradition, Craft, Memory & Legacy', 'Preserve, Honor, Interpret & Evolve', 'Heritage Phrase Pairs', 'C1 Cultural Milestone'],
+    lessonFocus: ['Culture Nouns', 'Legacy Verbs', 'Essay Pairs', 'C1 Finale'],
+  },
+  // C2 Ch 71–72
+  {
+    unitNumber: 71,
+    level: 'C2',
+    unitTitle: 'Idioms, Humor & Natural Wit',
+    grammarTitle: 'Sounding Effortlessly Natural',
+    grammarRule: 'Use gentle understatement and warm everyday idioms in conversation.',
+    scene: 'cafe',
+    lessonTitles: ['Nuance, Charm, Tact & Subtext', 'Imply, Echo, Tease & Soften', 'Native Idiom Pairs', 'Natural Salon Dialogue'],
+    lessonFocus: ['Idiom Nouns', 'Tone Verbs', 'Wit Pairs', 'Native Flow'],
+  },
+  {
+    unitNumber: 72,
+    level: 'C2',
+    unitTitle: 'Universal Mastery & Lifelong Fluency',
+    grammarTitle: 'Complete Command Across Registers',
+    grammarRule: 'Shift smoothly between warm friendship, thoughtful writing, and calm leadership.',
+    scene: 'executive',
+    lessonTitles: ['Fluency, Grace, Clarity & Wisdom', 'Express, Unite, Inspire & Sustain', 'Mastery Finale Pairs', 'Chapter 72 Grand Finale'],
+    lessonFocus: ['Mastery Nouns', 'Core Verbs', 'Final Pairs', 'Grand Finale'],
+  },
+];
+
+function interleaveTier12(
   base42: readonly ChapterTopicMeta[],
   extra8: readonly ChapterTopicMeta[],
-  extra9And10: readonly ChapterTopicMeta[]
+  extra9And10: readonly ChapterTopicMeta[],
+  extra11And12: readonly ChapterTopicMeta[]
 ): readonly ChapterTopicMeta[] {
   const merged: ChapterTopicMeta[] = [];
   for (let tier = 0; tier < 6; tier++) {
@@ -686,7 +816,9 @@ function interleaveTier10(
       ...slice,
       extra8[tier],
       extra9And10[tier * 2],
-      extra9And10[tier * 2 + 1]
+      extra9And10[tier * 2 + 1],
+      extra11And12[tier * 2],
+      extra11And12[tier * 2 + 1]
     );
   }
   return merged.map((topic, idx) => ({
@@ -695,10 +827,11 @@ function interleaveTier10(
   }));
 }
 
-export const CHAPTER_TOPICS: readonly ChapterTopicMeta[] = interleaveTier10(
+export const CHAPTER_TOPICS: readonly ChapterTopicMeta[] = interleaveTier12(
   BASE_42_CHAPTER_TOPICS,
   EXTRA_8_STANDARD_TOPICS,
-  EXTRA_9_10_STANDARD_TOPICS
+  EXTRA_9_10_STANDARD_TOPICS,
+  EXTRA_11_12_STANDARD_TOPICS
 );
 
 /**
@@ -1325,10 +1458,134 @@ const EXTRA_9_10_ENGLISH_PRO_TOPICS: readonly ChapterTopicMeta[] = [
   },
 ];
 
-export const ENGLISH_PRO_TOPICS: readonly ChapterTopicMeta[] = interleaveTier10(
+const EXTRA_11_12_ENGLISH_PRO_TOPICS: readonly ChapterTopicMeta[] = [
+  {
+    unitNumber: 11,
+    level: 'A1',
+    unitTitle: 'Crisp Follow-Ups & Next Steps',
+    grammarTitle: 'Closing Loops Without Ambiguity',
+    grammarRule: 'State who does what and by when in one calm, direct line.',
+    scene: 'executive',
+    lessonTitles: ['Action, Owner, Date & Deliverable', 'Recap, Assign, Track & Confirm', 'Follow-Up Pairs', 'Closing a Call Cleanly'],
+    lessonFocus: ['Loop Nouns', 'Follow-Up Verbs', 'Action Pairs', 'Call Recap'],
+  },
+  {
+    unitNumber: 12,
+    level: 'A1',
+    unitTitle: 'Polite Tone & Warm Diplomacy',
+    grammarTitle: 'Softening Requests Naturally',
+    grammarRule: 'Swap blunt commands for crisp, gracious invitations.',
+    scene: 'greetings',
+    lessonTitles: ['Tact, Grace, Patience & Warmth', 'Kindly, Gladly, Appreciate & Welcome', 'Warm Tone Pairs', 'A1 Pro Milestone'],
+    lessonFocus: ['Tone Nouns', 'Polite Modifiers', 'Courtesy Pairs', 'A1 Finale'],
+  },
+  {
+    unitNumber: 23,
+    level: 'A2',
+    unitTitle: 'Product Walkthroughs & Demos',
+    grammarTitle: 'Guiding Attention Step by Step',
+    grammarRule: 'Lead listeners through value first, then crisp supporting detail.',
+    scene: 'study',
+    lessonTitles: ['Feature, Benefit, Flow & Preview', 'Demonstrate, Guide, Compare & Summarize', 'Demo Flow Pairs', 'Leading a Live Demo'],
+    lessonFocus: ['Demo Nouns', 'Guide Verbs', 'Pitch Pairs', 'Demo Call'],
+  },
+  {
+    unitNumber: 24,
+    level: 'A2',
+    unitTitle: 'Cross-Border Etiquette & Remote Work',
+    grammarTitle: 'Collaborating Across Time Zones',
+    grammarRule: 'Acknowledge schedules cleanly and keep written context complete.',
+    scene: 'city',
+    lessonTitles: ['Async, Handoff, Summary & Context', 'Align, Document, Accommodate & Share', 'Remote Sync Pairs', 'A2 Pro Milestone'],
+    lessonFocus: ['Remote Nouns', 'Sync Verbs', 'Async Pairs', 'A2 Finale'],
+  },
+  {
+    unitNumber: 35,
+    level: 'B1',
+    unitTitle: 'Vendor Selection & Procurement',
+    grammarTitle: 'Evaluating Options Objectively',
+    grammarRule: 'Use neutral criteria and clear comparison markers.',
+    scene: 'market',
+    lessonTitles: ['Criteria, Terms, Value & Timeline', 'Benchmark, Evaluate, Shortlist & Select', 'Vendor Review Pairs', 'Vendor Call Briefing'],
+    lessonFocus: ['Review Nouns', 'Eval Verbs', 'Choice Pairs', 'Vendor Sync'],
+  },
+  {
+    unitNumber: 36,
+    level: 'B1',
+    unitTitle: 'Coaching, Mentorship & Growth',
+    grammarTitle: 'Empowering Questions That Build Ownership',
+    grammarRule: 'Ask calm open questions instead of prescribing every move.',
+    scene: 'greetings',
+    lessonTitles: ['Strength, Blindspot, Stretch & Mastery', 'Mentor, Encourage, Reflect & Empower', 'Coaching Pairs', 'B1 Pro Milestone'],
+    lessonFocus: ['Growth Nouns', 'Coach Verbs', 'Mentor Pairs', 'B1 Finale'],
+  },
+  {
+    unitNumber: 47,
+    level: 'B2',
+    unitTitle: 'Crisis Composure & Transparent Updates',
+    grammarTitle: 'Calm Ownership Under Pressure',
+    grammarRule: 'State facts, immediate action, and next update time without spin.',
+    scene: 'executive',
+    lessonTitles: ['Impact, Cause, Action & Recovery', 'Acknowledge, Contain, Update & Restore', 'Crisis Brief Pairs', 'Executive Status Note'],
+    lessonFocus: ['Crisis Nouns', 'Action Verbs', 'Fact Pairs', 'Status Brief'],
+  },
+  {
+    unitNumber: 48,
+    level: 'B2',
+    unitTitle: 'Data Storytelling & Metric Clarity',
+    grammarTitle: 'Turning Numbers Into Decisions',
+    grammarRule: 'Pair every trend with its practical business implication.',
+    scene: 'study',
+    lessonTitles: ['Trend, Signal, Driver & Forecast', 'Correlate, Contrast, Project & Interpret', 'Metric Brief Pairs', 'B2 Pro Milestone'],
+    lessonFocus: ['Data Nouns', 'Trend Verbs', 'Signal Pairs', 'B2 Finale'],
+  },
+  {
+    unitNumber: 59,
+    level: 'C1',
+    unitTitle: 'Partnerships & Strategic Alliances',
+    grammarTitle: 'Framing Mutual Long-Term Value',
+    grammarRule: 'Balance shared upside, governance, and clear exit lines.',
+    scene: 'executive',
+    lessonTitles: ['Synergy, Mandate, Charter & Trust', 'Co-Create, Anchor, Steward & Expand', 'Alliance Pairs', 'Executive Summit Call'],
+    lessonFocus: ['Partner Nouns', 'Alliance Verbs', 'Deal Pairs', 'Summit Talk'],
+  },
+  {
+    unitNumber: 60,
+    level: 'C1',
+    unitTitle: 'Editorial Precision & Thought Leadership',
+    grammarTitle: 'Writing Essays That Command Respect',
+    grammarRule: 'Trim filler words aggressively and let sharp verbs carry weight.',
+    scene: 'study',
+    lessonTitles: ['Thesis, Cadence, Nuance & Clarity', 'Sharpen, Refine, Substantiate & Publish', 'Editorial Pairs', 'C1 Pro Milestone'],
+    lessonFocus: ['Essay Nouns', 'Edit Verbs', 'Craft Pairs', 'C1 Finale'],
+  },
+  {
+    unitNumber: 71,
+    level: 'C2',
+    unitTitle: 'Institutional Diplomacy & High Tact',
+    grammarTitle: 'Speaking With Restraint and Force',
+    grammarRule: 'Convey firmness gracefully without raising temperature.',
+    scene: 'executive',
+    lessonTitles: ['Statesmanship, Restraint, Poise & Concord', 'Temper, Affirm, Reconcile & Bridge', 'Diplomacy Pairs', 'High-Level Roundtable'],
+    lessonFocus: ['Diplomat Nouns', 'Tact Verbs', 'Poise Pairs', 'Roundtable'],
+  },
+  {
+    unitNumber: 72,
+    level: 'C2',
+    unitTitle: 'Grand Executive Fluency Finale',
+    grammarTitle: 'Effortless Precision Across Every Room',
+    grammarRule: 'Command nuance, rhythm, brevity, and warmth together.',
+    scene: 'executive',
+    lessonTitles: ['Lucidity, Vision, Resolve & Legacy', 'Articulate, Lead, Harmonize & Endure', 'Capstone Pairs', 'Chapter 72 Grand Finale'],
+    lessonFocus: ['Capstone Nouns', 'Mastery Verbs', 'Final Pairs', 'Grand Finale'],
+  },
+];
+
+export const ENGLISH_PRO_TOPICS: readonly ChapterTopicMeta[] = interleaveTier12(
   BASE_42_ENGLISH_PRO_TOPICS,
   EXTRA_8_ENGLISH_PRO_TOPICS,
-  EXTRA_9_10_ENGLISH_PRO_TOPICS
+  EXTRA_9_10_ENGLISH_PRO_TOPICS,
+  EXTRA_11_12_ENGLISH_PRO_TOPICS
 );
 
 export function getChapterTopicsForCourse(courseId: string): readonly ChapterTopicMeta[] {

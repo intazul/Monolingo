@@ -4,6 +4,7 @@ import {COURSES_PART_2} from './coursesPart2';
 import {COURSES_PART_3} from './coursesPart3';
 import {COURSES_PART_4} from './coursesPart4';
 import {COURSES_PART_5} from './coursesPart5';
+import {COURSES_PART_6} from './coursesPart6';
 
 export const COURSES: LanguageCourse[] = [
   COURSES_PART_4[0], // Flagship English (Pro)
@@ -13,6 +14,7 @@ export const COURSES: LanguageCourse[] = [
   ...COURSES_PART_3,
   ...COURSES_PART_4.slice(1, -1),
   ...COURSES_PART_5,
+  ...COURSES_PART_6,
 ];
 
 export const CEFR_LEVELS: {

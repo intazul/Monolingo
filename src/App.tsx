@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {BookOpen, Brain, Map as MapIcon, Settings} from 'lucide-react';
+import {BlendLessonView, type BlendLessonEntry} from './components/BlendLessonView';
 import {DashboardView} from './components/DashboardView';
 import {DictionaryModal} from './components/DictionaryModal';
 import {LessonTabView} from './components/LessonTabView';
@@ -11,7 +12,7 @@ import {COURSES, getCourseById} from './data/courses';
 import {getCourseVisualTheme, getTimeOfDayAtmosphere} from './data/courseThemes';
 import {buildDeepLessons, type DeepLesson} from './data/deepLessons';
 import {TOTAL_STOPS} from './data/vocabTypes';
-import type {LanguageCourse, UserProgressState} from './types/curriculum';
+import type {BlendPreset, LanguageCourse, UserProgressState} from './types/curriculum';
 import {
   claimDailyQuest,
   loadDailyQuests,
@@ -50,7 +51,7 @@ import {
   sendLocalPushNotification,
 } from './utils/storage';
 
-type ActiveView = 'dashboard' | 'map' | 'lesson' | 'memory';
+type ActiveView = 'dashboard' | 'map' | 'lesson' | 'blend' | 'memory';
 
 export default function App() {
   const [progress, setProgress] = useState<UserProgressState>(() => loadProgress());
@@ -60,6 +61,7 @@ export default function App() {
   const [dailyQuests, setDailyQuests] = useState<DailyQuestState>(() => loadDailyQuests());
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
   const [activeLessonNumber, setActiveLessonNumber] = useState<number | null>(null);
+  const [activeBlendStop, setActiveBlendStop] = useState<number>(1);
   const [freeExploreMode, setFreeExploreMode] = useState(false);
   const [justUnlockedLesson, setJustUnlockedLesson] = useState<number | null>(null);
 
@@ -82,8 +84,52 @@ export default function App() {
   );
   const dashboardAtmosphere = useMemo(() => getTimeOfDayAtmosphere(), []);
 
-  // 288 deep stops for the active course (CEFR A1 -> C2, 48 Chapters incl. 48 Revisions & 48 Checkpoints)
+  // Full curriculum stops for the active course (CEFR A1 -> C2, 72 Chapters × 24 words)
   const lessons = useMemo(() => buildDeepLessons(activeCourse), [activeCourse]);
+
+  const blendCourseIds = useMemo(
+    () => (progress.blendCourseIds ?? []).filter((id) => COURSES.some((c) => c.id === id)),
+    [progress.blendCourseIds]
+  );
+
+  const blendCourses = useMemo(
+    () => blendCourseIds.map((id) => getCourseById(id)),
+    [blendCourseIds]
+  );
+
+  const blendEnabled = Boolean(progress.blendEnabled && blendCourses.length >= 2);
+
+  const blendLessonsMap = useMemo(() => {
+    const map: Record<string, DeepLesson[]> = {};
+    if (blendCourses.length >= 2) {
+      blendCourses.forEach((c) => {
+        map[c.id] = c.id === activeCourse.id ? lessons : buildDeepLessons(c);
+      });
+    }
+    return map;
+  }, [activeCourse.id, blendCourses, lessons]);
+
+  const blendSyncStop = useMemo(() => {
+    if (blendCourses.length < 2) return 1;
+    const doneSet = new Set(progress.completedCheckpoints ?? []);
+    for (let s = 1; s <= TOTAL_STOPS; s++) {
+      const allDone = blendCourses.every((c) => doneSet.has(`${c.id}:L${s}`));
+      if (!allDone) return s;
+    }
+    return TOTAL_STOPS;
+  }, [blendCourses, progress.completedCheckpoints]);
+
+  const activeBlendEntries = useMemo<BlendLessonEntry[]>(() => {
+    if (blendCourses.length < 2) return [];
+    const targetStop = Math.max(1, Math.min(TOTAL_STOPS, activeBlendStop));
+    return blendCourses
+      .map((c) => {
+        const list = blendLessonsMap[c.id] ?? [];
+        const lesson = list.find((l) => l.lessonNumber === targetStop) ?? list[0];
+        return lesson ? {course: c, lesson} : null;
+      })
+      .filter((x): x is BlendLessonEntry => x !== null);
+  }, [activeBlendStop, blendCourses, blendLessonsMap]);
 
   const activeLesson = useMemo(() => {
     if (activeLessonNumber === null) return null;
@@ -275,11 +321,127 @@ export default function App() {
   ]);
 
   const handleSelectCourse = useCallback((courseId: string) => {
-    setProgress((prev) => ({...prev, activeCourseId: courseId}));
+    setProgress((prev) => ({
+      ...prev,
+      activeCourseId: courseId,
+      blendEnabled: false,
+    }));
     setActiveLessonNumber(null);
     setActiveView('dashboard');
     window.location.hash = '#/';
   }, []);
+
+  const handleSaveBlend = useCallback((courseIds: string[], startNow = false) => {
+    const unique = Array.from(new Set(courseIds)).filter((id) =>
+      COURSES.some((c) => c.id === id)
+    );
+    if (unique.length < 2) return;
+    setProgress((prev) => ({
+      ...prev,
+      blendCourseIds: unique,
+      blendEnabled: true,
+      activeCourseId: unique[0],
+    }));
+    if (startNow) {
+      setProgress((prev) => {
+        const doneSet = new Set(prev.completedCheckpoints ?? []);
+        let syncStop = 1;
+        for (let s = 1; s <= TOTAL_STOPS; s++) {
+          if (!unique.every((id) => doneSet.has(`${id}:L${s}`))) {
+            syncStop = s;
+            break;
+          }
+        }
+        setActiveBlendStop(syncStop);
+        return prev;
+      });
+      setActiveView('blend');
+      window.scrollTo(0, 0);
+    }
+  }, []);
+
+  const handleSaveBlendPreset = useCallback((name: string, courseIds: string[]) => {
+    const cleanIds = Array.from(new Set(courseIds)).filter((id) =>
+      COURSES.some((c) => c.id === id)
+    );
+    if (cleanIds.length < 2) return;
+    const preset: BlendPreset = {
+      id: `preset-${Date.now().toString(36)}`,
+      name: name.trim().slice(0, 24) || 'Saved Blend',
+      courseIds: cleanIds,
+    };
+    setProgress((prev) => ({
+      ...prev,
+      blendPresets: [preset, ...(prev.blendPresets ?? [])].slice(0, 12),
+    }));
+  }, []);
+
+  const handleDeleteBlendPreset = useCallback((presetId: string) => {
+    setProgress((prev) => ({
+      ...prev,
+      blendPresets: (prev.blendPresets ?? []).filter((p) => p.id !== presetId),
+    }));
+  }, []);
+
+  const handleDisableBlend = useCallback(() => {
+    setProgress((prev) => ({...prev, blendEnabled: false}));
+  }, []);
+
+  const handleOpenBlendStop = useCallback(
+    (stopNum?: number) => {
+      const target = stopNum ?? blendSyncStop;
+      setActiveBlendStop(Math.max(1, Math.min(TOTAL_STOPS, target)));
+      setActiveView('blend');
+      window.scrollTo(0, 0);
+    },
+    [blendSyncStop]
+  );
+
+  const handleCompleteBlendStop = useCallback(
+    (stopNumber: number, stars: number, entries: BlendLessonEntry[]) => {
+      if (entries.length === 0) return;
+      const earnedXP = 25 + entries.length * 10;
+      setProgress((prev) => {
+        const cpList = [...(prev.completedCheckpoints ?? [])];
+        const blendList = [...(prev.blendCompletedIds ?? [])];
+        const nextStars = {...(prev.lessonStars ?? {})};
+        entries.forEach(({course, lesson}) => {
+          const id = `${course.id}:L${stopNumber}`;
+          if (!cpList.includes(id)) {
+            cpList.push(id);
+          }
+          if (!blendList.includes(id)) {
+            blendList.push(id);
+          }
+          const prevStar = nextStars[lesson.id] ?? 0;
+          nextStars[lesson.id] = Math.max(prevStar, stars);
+        });
+        const awarded = awardPracticeXP(prev, earnedXP, 4);
+        return {
+          ...awarded,
+          completedCheckpoints: cpList,
+          blendCompletedIds: blendList,
+          lessonStars: nextStars,
+        };
+      });
+
+      setDailyQuests((prev) =>
+        recordDailyQuestEvent(prev, {
+          stopsCompleted: 1,
+          xpEarned: earnedXP,
+        })
+      );
+
+      setMemoryVault((prev) => {
+        let next = prev;
+        entries.forEach(({course, lesson}) => {
+          next = upsertLearnedItems(next, course.id, lesson.lessonNumber, lesson.teachItems);
+        });
+        return next;
+      });
+    },
+    []
+  );
 
   const handleAwardXP = useCallback((xp: number) => {
     setProgress((prev) => awardPracticeXP(prev, xp, 1));
@@ -310,6 +472,38 @@ export default function App() {
     },
     [activeCourse.id]
   );
+
+  const handleToggleBookmarkForCourse = useCallback(
+    (courseId: string, item: MemoryItemSeed) => {
+      setMemoryVault((prev) => toggleBookmarkEntry(prev, courseId, item));
+    },
+    []
+  );
+
+  const handleRecordTrickyWord = useCallback((courseId: string, term: string) => {
+    const key = `${courseId}::${term}`;
+    setProgress((prev) => {
+      const existing = prev.trickyItemIds ?? [];
+      if (existing.includes(key)) return prev;
+      return {...prev, trickyItemIds: [...existing, key]};
+    });
+  }, []);
+
+  const handleClearTrickyWord = useCallback((courseId: string, term: string) => {
+    const key = `${courseId}::${term}`;
+    setProgress((prev) => ({
+      ...prev,
+      trickyItemIds: (prev.trickyItemIds ?? []).filter((id) => id !== key),
+    }));
+  }, []);
+
+  const handleClearAllTrickyForCourse = useCallback((courseId: string) => {
+    const prefix = `${courseId}::`;
+    setProgress((prev) => ({
+      ...prev,
+      trickyItemIds: (prev.trickyItemIds ?? []).filter((id) => !id.startsWith(prefix)),
+    }));
+  }, []);
 
   const handleSaveNote = useCallback(
     (item: MemoryItemSeed, note: string) => {
@@ -418,7 +612,10 @@ export default function App() {
   }, []);
 
   const handleExportBackup = useCallback(() => {
-    exportOfflineBackup(progress, memoryVault);
+    const today = getTodayDateKey();
+    const updated = {...progress, lastBackupDate: today};
+    setProgress(updated);
+    exportOfflineBackup(updated, memoryVault);
   }, [progress, memoryVault]);
 
   const handleImportBackup = useCallback((rawText: string): boolean => {
@@ -448,12 +645,19 @@ export default function App() {
   }, []);
 
   const completedLessonIds = progress.completedCheckpoints ?? [];
+  const activeCourseTrickyTerms = useMemo(() => {
+    const prefix = `${activeCourse.id}::`;
+    return (progress.trickyItemIds ?? [])
+      .filter((id) => id.startsWith(prefix))
+      .map((id) => id.slice(prefix.length));
+  }, [activeCourse.id, progress.trickyItemIds]);
   const completedCourseStopsCount = useMemo(() => {
     const doneSet = new Set(completedLessonIds);
     return lessons.filter((l) => doneSet.has(l.id)).length;
   }, [lessons, completedLessonIds]);
 
   const isLessonView = activeView === 'lesson';
+  const isBlendView = activeView === 'blend';
 
   return (
     <div
@@ -564,6 +768,15 @@ export default function App() {
               memoryVault={memoryVault}
               downloadedIds={downloadedIds}
               dailyQuests={dailyQuests}
+              blendEnabled={blendEnabled}
+              blendCourses={blendCourses}
+              blendSyncStop={blendSyncStop}
+              blendPresets={progress.blendPresets ?? []}
+              onSaveBlend={handleSaveBlend}
+              onSaveBlendPreset={handleSaveBlendPreset}
+              onDeleteBlendPreset={handleDeleteBlendPreset}
+              onDisableBlend={handleDisableBlend}
+              onStartBlendStop={() => handleOpenBlendStop(blendSyncStop)}
               onStartRoadMap={() => navigateTo('map')}
               onStartLessonDirect={(lesson) => navigateTo('lesson', lesson.lessonNumber)}
               onOpenMemoryReview={() => navigateTo('memory')}
@@ -580,6 +793,7 @@ export default function App() {
               course={activeCourse}
               lessons={lessons}
               completedLessonIds={completedLessonIds}
+              blendCompletedIds={progress.blendCompletedIds ?? []}
               lessonStars={progress.lessonStars ?? {}}
               completedSideQuests={progress.completedSideQuests ?? []}
               memoryVault={memoryVault}
@@ -611,6 +825,7 @@ export default function App() {
               onReviewMemory={handleReviewMemory}
               onToggleBookmark={handleToggleBookmark}
               onSaveNote={handleSaveNote}
+              onRecordTrickyWord={(term) => handleRecordTrickyWord(activeCourse.id, term)}
               onCompleteLesson={handleCompleteLesson}
               onOpenPrevLesson={() =>
                 navigateTo('lesson', Math.max(1, activeLesson.lessonNumber - 1))
@@ -619,11 +834,36 @@ export default function App() {
             />
           )}
 
+          {activeView === 'blend' && activeBlendEntries.length >= 2 && (
+            <BlendLessonView
+              entries={activeBlendEntries}
+              stopNumber={activeBlendStop}
+              totalStops={TOTAL_STOPS}
+              completedLessonIds={completedLessonIds}
+              fontScale={progress.lessonFontScale ?? 'md'}
+              showPhonetics={progress.showPhonetics !== false}
+              dailyPace={progress.dailyPace ?? 'steady'}
+              memoryVault={memoryVault}
+              onToggleBookmarkForCourse={handleToggleBookmarkForCourse}
+              onRecordTrickyWord={handleRecordTrickyWord}
+              onBack={() => navigateTo('dashboard')}
+              onAwardXP={handleAwardXP}
+              onCompleteBlendStop={handleCompleteBlendStop}
+              onOpenPrevStop={() => handleOpenBlendStop(Math.max(1, activeBlendStop - 1))}
+              onOpenNextStop={() =>
+                handleOpenBlendStop(Math.min(TOTAL_STOPS, activeBlendStop + 1))
+              }
+            />
+          )}
+
           {activeView === 'memory' && (
             <MemoryReviewView
               course={activeCourse}
               lessons={lessons}
               memoryVault={memoryVault}
+              trickyTerms={activeCourseTrickyTerms}
+              onClearTrickyWord={(term) => handleClearTrickyWord(activeCourse.id, term)}
+              onClearAllTricky={() => handleClearAllTrickyForCourse(activeCourse.id)}
               onReviewEntry={handleReviewMemory}
               onToggleBookmark={handleToggleBookmark}
               onSaveNote={handleSaveNote}
@@ -663,10 +903,33 @@ export default function App() {
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
         onUpdateReminders={handleUpdateReminders}
+        onTogglePhonetics={() =>
+          setProgress((prev) => ({
+            ...prev,
+            showPhonetics: prev.showPhonetics === false,
+          }))
+        }
+        onChangeFontScale={(scale) => {
+          try {
+            localStorage.setItem('lesson_font_scale', scale);
+          } catch {
+            // ignore
+          }
+          setProgress((prev) => ({
+            ...prev,
+            lessonFontScale: scale,
+          }));
+        }}
+        onChangeDailyPace={(pace) =>
+          setProgress((prev) => ({
+            ...prev,
+            dailyPace: pace,
+          }))
+        }
         onResetProgress={handleResetProgress}
       />
 
-      {!isLessonView && <OfflineIndicator />}
+      {!isLessonView && !isBlendView && <OfflineIndicator />}
     </div>
   );
 }

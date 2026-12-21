@@ -8,11 +8,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Gauge,
   Layers,
   Map as MapIcon,
-  Mic,
-  MicOff,
   Pause,
   Play,
   Repeat,
@@ -22,7 +19,6 @@ import {
   Sparkles,
   Timer,
   Trophy,
-  Volume2,
   X,
 } from 'lucide-react';
 import {CEFR_LEVELS, COURSES} from '../data/courses';
@@ -32,19 +28,12 @@ import {
 } from '../data/courseThemes';
 import type {DeepLesson, DeepTeachItem} from '../data/deepLessons';
 import {TOTAL_CHAPTERS} from '../data/vocabTypes';
-import type {LanguageCourse, UserProgressState} from '../types/curriculum';
-import {
-  evaluatePronunciation,
-  isSpeechRecognitionSupported,
-  playFeedbackTone,
-  speakPhrase,
-  startVoiceRecognition,
-  type PronunciationEvaluation,
-} from '../utils/audioSpeech';
+import type {BlendPreset, LanguageCourse, UserProgressState} from '../types/curriculum';
 import {DAILY_QUEST_DEFS, type DailyQuestState} from '../utils/dailyQuests';
 import {getCourseRetentionStats, type MemoryVaultEntry} from '../utils/srsMemory';
 import {getLast7Days} from '../utils/storage';
 import {FluidProgressOrb} from './FluidProgressOrb';
+import {BLEND_PALETTE, getCourseShortCode} from './BlendLessonView';
 
 interface DashboardViewProps {
   course: LanguageCourse;
@@ -54,6 +43,15 @@ interface DashboardViewProps {
   memoryVault: Record<string, MemoryVaultEntry>;
   downloadedIds: string[];
   dailyQuests: DailyQuestState;
+  blendEnabled: boolean;
+  blendCourses: LanguageCourse[];
+  blendSyncStop: number;
+  blendPresets: BlendPreset[];
+  onSaveBlend: (courseIds: string[], startNow?: boolean) => void;
+  onSaveBlendPreset: (name: string, courseIds: string[]) => void;
+  onDeleteBlendPreset: (presetId: string) => void;
+  onDisableBlend: () => void;
+  onStartBlendStop: () => void;
   onStartRoadMap: () => void;
   onStartLessonDirect: (lesson: DeepLesson) => void;
   onOpenMemoryReview: () => void;
@@ -160,6 +158,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   memoryVault,
   downloadedIds,
   dailyQuests,
+  blendEnabled,
+  blendCourses,
+  blendSyncStop,
+  blendPresets,
+  onSaveBlend,
+  onSaveBlendPreset,
+  onDeleteBlendPreset,
+  onDisableBlend,
+  onStartBlendStop,
   onStartRoadMap,
   onStartLessonDirect,
   onOpenMemoryReview,
@@ -229,12 +236,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const flashDeck = useMemo(() => currentChapterItems.slice(0, 12), [currentChapterItems]);
 
-  const micSupported = useMemo(() => isSpeechRecognitionSupported(), []);
-
-  // Language switcher & audio speed state
+  // Language switcher + Multi-Language Blend Combo state
   const [courseMenuOpen, setCourseMenuOpen] = useState(false);
-  const [courseSearch, setCourseSearch] = useState('');
-  const [slowAudio, setSlowAudio] = useState(false);
+  const [switcherMode, setSwitcherMode] = useState<'single' | 'blend'>('single');
+  const [draftBlendIds, setDraftBlendIds] = useState<string[]>([]);
+  const [presetName, setPresetName] = useState('');
+
+  const openSwitcher = (mode: 'single' | 'blend' = 'single') => {
+    setSwitcherMode(mode);
+    setPresetName('');
+    setDraftBlendIds(
+      blendCourses.length >= 2
+        ? blendCourses.map((c) => c.id)
+        : [course.id]
+    );
+    setCourseMenuOpen(true);
+  };
+
+  const toggleDraftBlendId = (id: string) => {
+    setDraftBlendIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
 
   // Offline Focus Sprint Timer state
   const [focusMinutes, setFocusMinutes] = useState(10);
@@ -277,20 +300,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       setFocusFinished(true);
       if (!focusRewardedRef.current) {
         focusRewardedRef.current = true;
-        playFeedbackTone('success');
         onAwardXP(10);
       }
     }
   }, [focusRunning, focusSecondsLeft, onAwardXP]);
 
-  // Studio tabs & speech state
+  // Studio tabs state
   const [studioTab, setStudioTab] = useState<StudioTab>('next');
   const [selectedWordIdx, setSelectedWordIdx] = useState(0);
-  const [speakingKey, setSpeakingKey] = useState<string | null>(null);
-  const [listening, setListening] = useState(false);
-  const [spokenEval, setSpokenEval] = useState<PronunciationEvaluation | null>(null);
-  const [spokenError, setSpokenError] = useState<string | null>(null);
-  const stopRecRef = useRef<(() => void) | null>(null);
 
   // Word Builder state
   const [builderIdx, setBuilderIdx] = useState(0);
@@ -315,8 +332,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setFlashIdx(0);
     setFlashFlipped(false);
     setPhraseQuery('');
-    setSpokenEval(null);
-    setSpokenError(null);
   }, [course.id, nextLesson.id]);
 
   const activePreviewItem = previewItems[selectedWordIdx] ?? previewItems[0];
@@ -332,18 +347,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     };
   }, [activeBuilderItem]);
 
-  const filteredSwitcherCourses = useMemo(() => {
-    const q = courseSearch.trim().toLowerCase();
-    return COURSES.filter((c) => {
-      if (!q) return true;
-      return (
-        c.name.toLowerCase().includes(q) ||
-        c.nativeName.toLowerCase().includes(q) ||
-        c.id.toLowerCase().includes(q)
-      );
-    });
-  }, [courseSearch]);
-
   const filteredChapterPhrases = useMemo(() => {
     const q = phraseQuery.trim().toLowerCase();
     if (!q) return currentChapterItems;
@@ -355,35 +358,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     );
   }, [currentChapterItems, phraseQuery]);
 
-  const playAudio = (text: string, key: string) => {
-    speakPhrase(text, {
-      lang: course.speechLang,
-      slow: slowAudio,
-      onStart: () => setSpeakingKey(key),
-      onEnd: () => setSpeakingKey(null),
-    });
-  };
-
-  const handleSpeakFeatured = () => {
-    if (!activePreviewItem) return;
-    if (listening) {
-      stopRecRef.current?.();
-      setListening(false);
-      return;
-    }
-    setSpokenError(null);
-    setSpokenEval(null);
-    setListening(true);
-    stopRecRef.current = startVoiceRecognition(course.speechLang, {
-      onResult: ({transcript}) => {
-        const res = evaluatePronunciation(activePreviewItem.term, transcript);
-        setSpokenEval(res);
-        if (res.score >= 55) playFeedbackTone('success');
-      },
-      onError: (msg) => setSpokenError(msg),
-      onEnd: () => setListening(false),
-    });
-  };
 
   const handleSelectBuilderTile = (tileId: string) => {
     if (!builderPuzzle || !activeBuilderItem) return;
@@ -399,15 +373,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       const isMatch = builtWords.every((w, idx) => w === expectedWords[idx]);
       if (isMatch) {
         setBuilderStatus('correct');
-        playFeedbackTone('success');
-        playAudio(builderPuzzle.targetNative, `builder-win-${activeBuilderItem.id}`);
         if (!solvedBuilderIds.includes(activeBuilderItem.id)) {
           setSolvedBuilderIds((prev) => [...prev, activeBuilderItem.id]);
           onAwardXP(5);
         }
       } else {
         setBuilderStatus('wrong');
-        playFeedbackTone('retry');
       }
     } else {
       setBuilderStatus('idle');
@@ -430,19 +401,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const handleGradeFlash = (mastered: boolean) => {
     if (!activeFlashItem) return;
     if (mastered) {
-      playFeedbackTone('success');
       if (!flashMasteredIds.includes(activeFlashItem.id)) {
         setFlashMasteredIds((prev) => [...prev, activeFlashItem.id]);
         onAwardXP(3);
       }
-    } else {
-      playFeedbackTone('flip');
     }
     setFlashFlipped(false);
     setFlashIdx((prev) => (prev + 1) % Math.max(1, flashDeck.length));
   };
-
-  const isFeaturedSpeaking = speakingKey === 'featured';
 
   return (
     <div className="relative min-h-[calc(100dvh-3.75rem)] w-full overflow-x-hidden flex flex-col justify-between">
@@ -465,12 +431,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </span>
               <button
                 type="button"
-                onClick={() => setCourseMenuOpen((o) => !o)}
+                onClick={() => openSwitcher(blendEnabled ? 'blend' : 'single')}
                 aria-expanded={courseMenuOpen}
                 className={`inline-flex items-center gap-1 font-semibold underline decoration-2 underline-offset-4 cursor-pointer whitespace-nowrap shrink-0 ${theme.accentTextClass}`}
               >
                 <span>
-                  {course.name} ({course.nativeName})
+                  {blendEnabled
+                    ? `Blend (${blendCourses.length}): ${blendCourses
+                        .slice(0, 3)
+                        .map((c) => getCourseShortCode(c.id))
+                        .join(' + ')}${blendCourses.length > 3 ? ` +${blendCourses.length - 3}` : ''}`
+                    : `${course.name} (${course.nativeName})`}
                 </span>
                 <ChevronDown
                   className={`w-3.5 h-3.5 transition-transform ${
@@ -511,7 +482,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </section>
 
-        {/* Modal Language Switcher Popup (blurred backdrop, zero layout shift) */}
+        {/* Modal Language Switcher Popup (Single + Simultaneous Blend Combo) */}
         {courseMenuOpen &&
           typeof document !== 'undefined' &&
           createPortal(
@@ -526,27 +497,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onClick={(e) => e.stopPropagation()}
                 className="w-full max-w-3xl max-h-[85dvh] flex flex-col p-4 sm:p-6 rounded-[28px] bg-white/95 backdrop-blur-2xl ring-1 ring-slate-900/[0.08] shadow-[0_28px_80px_-16px_rgba(15,23,42,0.28)] animate-modal-in space-y-3.5"
               >
-                <div className="shrink-0 flex items-center gap-2">
-                  <div className="relative flex-1 min-w-0">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="search"
-                      value={courseSearch}
-                      onChange={(e) => setCourseSearch(e.target.value)}
-                      placeholder={`Filter ${COURSES.length} offline languages…`}
-                      aria-label="Filter languages"
-                      autoFocus
-                      className="w-full pl-8 pr-7 py-2 rounded-full bg-slate-100/90 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/60"
-                    />
-                    {courseSearch && (
+                <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <div className="inline-flex p-1 rounded-full bg-slate-100 text-xs font-semibold">
                       <button
                         type="button"
-                        onClick={() => setCourseSearch('')}
-                        aria-label="Clear filter"
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        onClick={() => setSwitcherMode('single')}
+                        className={`px-3.5 py-1.5 rounded-full cursor-pointer transition-all ${
+                          switcherMode === 'single'
+                            ? 'bg-slate-950 text-white shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
                       >
-                        <X className="w-3.5 h-3.5" />
+                        Single ({COURSES.length})
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setSwitcherMode('blend')}
+                        className={`px-3.5 py-1.5 rounded-full cursor-pointer transition-all inline-flex items-center gap-1.5 ${
+                          switcherMode === 'blend'
+                            ? 'bg-slate-950 text-white shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>Blend Combo</span>
+                      </button>
+                    </div>
+                    {switcherMode === 'blend' && (
+                      <span className="text-[11px] text-slate-500 font-medium">
+                        Pick 2+ languages to learn & finish together
+                      </span>
                     )}
                   </div>
 
@@ -560,46 +541,210 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </button>
                 </div>
 
+                {switcherMode === 'blend' && blendPresets.length > 0 && (
+                  <div className="shrink-0 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 shrink-0 mr-1">
+                      Saved:
+                    </span>
+                    {blendPresets.map((preset) => (
+                      <div
+                        key={preset.id}
+                        className="inline-flex items-center gap-1 pl-3 pr-1.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200/80 text-slate-800 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSaveBlend(preset.courseIds, true);
+                            setCourseMenuOpen(false);
+                          }}
+                          className="cursor-pointer inline-flex items-center gap-1.5"
+                        >
+                          <span>{preset.name}</span>
+                          <span className="text-[10px] font-mono text-slate-500">
+                            {preset.courseIds.map((id) => getCourseShortCode(id)).join('·')}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteBlendPreset(preset.id)}
+                          aria-label={`Delete preset ${preset.name}`}
+                          className="w-4 h-4 rounded-full hover:bg-slate-300/80 flex items-center justify-center text-slate-500 hover:text-slate-900 cursor-pointer"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-                    {filteredSwitcherCourses.map((c) => {
-                      const selected = c.id === course.id;
+                    {COURSES.map((c) => {
                       const isOfflineSaved = downloadedIds.includes(c.id);
+                      if (switcherMode === 'single') {
+                        const selected = !blendEnabled && c.id === course.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => {
+                              onSelectCourse(c.id);
+                              setCourseMenuOpen(false);
+                            }}
+                            className={`px-3.5 py-2.5 rounded-2xl text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                              selected
+                                ? 'bg-slate-900 text-white shadow-sm'
+                                : 'bg-slate-50/90 hover:bg-slate-100 text-slate-900'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold truncate">{c.name}</div>
+                              <div
+                                className={`text-[10px] truncate ${
+                                  selected ? 'text-slate-300' : 'text-slate-500'
+                                }`}
+                              >
+                                {c.nativeName} · {isOfflineSaved ? 'Saved' : 'Ready'}
+                              </div>
+                            </div>
+                            {selected && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                          </button>
+                        );
+                      }
+
+                      const orderIdx = draftBlendIds.indexOf(c.id);
+                      const picked = orderIdx !== -1;
+                      const st = picked
+                        ? BLEND_PALETTE[orderIdx % BLEND_PALETTE.length]
+                        : null;
                       return (
                         <button
                           key={c.id}
                           type="button"
-                          onClick={() => {
-                            onSelectCourse(c.id);
-                            setCourseMenuOpen(false);
-                          }}
-                          className={`px-3.5 py-2.5 rounded-2xl text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
-                            selected
-                              ? 'bg-slate-900 text-white shadow-sm'
-                              : 'bg-slate-50/90 hover:bg-slate-100 text-slate-900'
+                          onClick={() => toggleDraftBlendId(c.id)}
+                          className={`px-3.5 py-2.5 rounded-2xl text-left transition-all cursor-pointer flex items-center justify-between gap-2 border ${
+                            picked && st
+                              ? `${st.softBg} ${st.border} text-slate-950 shadow-sm`
+                              : 'bg-slate-50/90 hover:bg-slate-100 border-transparent text-slate-900'
                           }`}
                         >
                           <div className="min-w-0">
-                            <div className="text-xs font-bold truncate">{c.name}</div>
-                            <div
-                              className={`text-[10px] truncate ${
-                                selected ? 'text-slate-300' : 'text-slate-500'
-                              }`}
-                            >
-                              {c.nativeName} · {isOfflineSaved ? 'Saved' : 'Ready'}
+                            <div className="text-xs font-bold truncate flex items-center gap-1.5">
+                              {picked && st && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold ${st.solidBg} ${st.solidText}`}
+                                >
+                                  {orderIdx + 1}
+                                </span>
+                              )}
+                              <span className="truncate">{c.name}</span>
+                            </div>
+                            <div className="text-[10px] truncate text-slate-500">
+                              {c.nativeName}
                             </div>
                           </div>
-                          {selected && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                          {picked && <Check className="w-4 h-4 text-slate-900 shrink-0" />}
                         </button>
                       );
                     })}
                   </div>
-                  {filteredSwitcherCourses.length === 0 && (
-                    <p className="text-xs text-slate-500 text-center py-4">
-                      No languages matched “{courseSearch}”.
-                    </p>
-                  )}
                 </div>
+
+                {switcherMode === 'blend' && (
+                  <div className="shrink-0 pt-3 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                      {draftBlendIds.length === 0 ? (
+                        <span className="text-xs text-slate-500">Tap at least 2 languages above</span>
+                      ) : (
+                        draftBlendIds.map((id, idx) => {
+                          const found = COURSES.find((x) => x.id === id);
+                          if (!found) return null;
+                          const st = BLEND_PALETTE[idx % BLEND_PALETTE.length];
+                          return (
+                            <span
+                              key={id}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${st.solidBg} ${st.solidText}`}
+                            >
+                              <span className="font-mono">{getCourseShortCode(id)}</span>
+                              <button
+                                type="button"
+                                onClick={() => toggleDraftBlendId(id)}
+                                aria-label={`Remove ${found.name}`}
+                                className="opacity-80 hover:opacity-100 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
+                      {draftBlendIds.length >= 2 && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const trimmed = presetName.trim();
+                            const fallback = draftBlendIds
+                              .slice(0, 3)
+                              .map((id) => getCourseShortCode(id))
+                              .join(' + ');
+                            onSaveBlendPreset(trimmed || fallback, draftBlendIds);
+                            setPresetName('');
+                          }}
+                          className="inline-flex items-center gap-1 bg-slate-100 rounded-full p-1 pl-3"
+                        >
+                          <input
+                            type="text"
+                            value={presetName}
+                            onChange={(e) => setPresetName(e.target.value)}
+                            maxLength={24}
+                            placeholder="Preset name..."
+                            aria-label="Blend preset name"
+                            className="w-24 sm:w-28 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            className="h-8 px-3 rounded-full bg-white hover:bg-slate-950 hover:text-white text-slate-800 text-[11px] font-semibold transition-colors cursor-pointer shadow-xs"
+                          >
+                            Save
+                          </button>
+                        </form>
+                      )}
+                      {blendEnabled && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDisableBlend();
+                            setCourseMenuOpen(false);
+                          }}
+                          className="h-10 px-3.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                        >
+                          Use Single
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={draftBlendIds.length < 2}
+                        onClick={() => {
+                          onSaveBlend(draftBlendIds, true);
+                          setCourseMenuOpen(false);
+                        }}
+                        className={`h-10 px-5 rounded-full text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-all ${
+                          draftBlendIds.length >= 2
+                            ? 'bg-slate-950 hover:bg-slate-800 text-white cursor-pointer shadow-sm'
+                            : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                        }`}
+                      >
+                        <Layers className="w-4 h-4" />
+                        <span>
+                          Start Combined ({draftBlendIds.length})
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </section>
             </div>,
             document.body
@@ -640,12 +785,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div className="flex items-center gap-2 w-full">
                   <button
                     type="button"
-                    onClick={() => onStartLessonDirect(nextLesson)}
+                    onClick={() =>
+                      blendEnabled ? onStartBlendStop() : onStartLessonDirect(nextLesson)
+                    }
                     className={`group flex-1 min-w-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-[13px] font-semibold min-h-[44px] cursor-pointer ${theme.primaryBtnClass}`}
                   >
-                    <Play className="w-3.5 h-3.5 fill-current shrink-0 transition-transform duration-200 group-hover:scale-110" />
+                    {blendEnabled ? (
+                      <Layers className="w-4 h-4 shrink-0 transition-transform duration-200 group-hover:scale-110" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5 fill-current shrink-0 transition-transform duration-200 group-hover:scale-110" />
+                    )}
                     <span className="truncate">
-                      {nextLesson.lessonKind === 'lesson'
+                      {blendEnabled
+                        ? `Start Combined Stop ${blendSyncStop} (${blendCourses.length} Langs)`
+                        : nextLesson.lessonKind === 'lesson'
                         ? `Start Stop ${nextLesson.lessonNumber} · ${nextLesson.title}`
                         : nextLesson.lessonKind === 'revision'
                         ? `Start Ch ${nextLesson.unitNumber} Revision`
@@ -665,11 +818,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] font-medium text-slate-500">
-                  <button
-                    type="button"
-                    onClick={onStartRoadMap}
-                    className="inline-flex items-center gap-1 hover:text-amber-700 transition-colors cursor-pointer whitespace-nowrap"
-                  >
+                  {blendEnabled ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openSwitcher('blend')}
+                        className="inline-flex items-center gap-1 hover:text-slate-900 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Layers className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span>Edit Blend ({blendCourses.length})</span>
+                      </button>
+                      <span aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        onClick={onDisableBlend}
+                        className="hover:text-slate-900 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        Switch to Single
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={onStartRoadMap}
+                        className="inline-flex items-center gap-1 hover:text-amber-700 transition-colors cursor-pointer whitespace-nowrap"
+                      >
                     <ShieldCheck className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                     <span>
                       {nextLesson.lessonKind === 'revision'
@@ -696,6 +870,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         : `${retention.learnedCount} saved in vault`}
                     </span>
                   </button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -718,79 +894,33 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 />
 
                 <div className="relative z-10 flex items-start justify-between gap-3">
-                  <div className="min-w-0 space-y-1">
+                  <div className="min-w-0 space-y-1.5 w-full">
+                    {blendEnabled && (
+                      <div className="flex items-center gap-1.5 flex-wrap pb-0.5">
+                        {blendCourses.map((bc, idx) => {
+                          const st = BLEND_PALETTE[idx % BLEND_PALETTE.length];
+                          return (
+                            <span
+                              key={bc.id}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${st.solidBg} ${st.solidText}`}
+                            >
+                              <span className="font-mono">{getCourseShortCode(bc.id)}</span>
+                              <span>{bc.name}</span>
+                            </span>
+                          );
+                        })}
+                        <span className="text-[10px] font-mono text-emerald-300/90 ml-1">
+                          All {blendCourses.length} synced · Stop {blendSyncStop}/{lessons.length}
+                        </span>
+                      </div>
+                    )}
                     <div className="text-[11px] font-mono text-emerald-300/90 truncate tabular-nums">
-                      {nextLesson.unitTitle} · Stop {nextLesson.lessonNumber} of {lessons.length}
+                      {nextLesson.unitTitle} · Stop {blendEnabled ? blendSyncStop : nextLesson.lessonNumber} of {lessons.length}
                     </div>
                     <h2 className="font-display text-lg sm:text-2xl font-bold leading-snug text-white truncate">
                       {nextLesson.title}
                     </h2>
-                    <p className="text-xs text-slate-300 truncate">{nextLesson.grammarRule}</p>
-                  </div>
-
-                  {/* Integrated Studio Audio & Pronunciation Controls */}
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setSlowAudio((s) => !s)}
-                      title="Toggle local speech playback speed"
-                      className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-full text-[11px] font-mono font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                        slowAudio
-                          ? 'bg-sky-500 text-white'
-                          : 'bg-white/12 hover:bg-white/22 text-slate-100'
-                      }`}
-                    >
-                      <Gauge className="w-3.5 h-3.5 shrink-0" />
-                      <span>{slowAudio ? '0.75x' : '1.0x'}</span>
-                    </button>
-
-                    {activePreviewItem && (
-                      <>
-                        <div className="relative">
-                          {isFeaturedSpeaking && (
-                            <span className="absolute inset-0 rounded-full bg-emerald-400/50 animate-audio-ripple pointer-events-none" />
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => playAudio(activePreviewItem.term, 'featured')}
-                            aria-label="Listen to selected phrase"
-                            title={`Listen (${slowAudio ? '0.75x' : '1.0x'})`}
-                            className={`relative z-10 w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                              isFeaturedSpeaking
-                                ? 'bg-emerald-500 text-white'
-                                : 'bg-white/15 hover:bg-white/25 text-white'
-                            }`}
-                          >
-                            <Volume2 className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        {micSupported && (
-                          <div className="relative">
-                            {listening && (
-                              <span className="absolute inset-0 rounded-full bg-rose-400/55 animate-audio-ripple pointer-events-none" />
-                            )}
-                            <button
-                              type="button"
-                              onClick={handleSpeakFeatured}
-                              aria-label="Practice speaking selected phrase"
-                              title="Speak & Score"
-                              className={`relative z-10 w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                                listening
-                                  ? 'bg-rose-500 text-white'
-                                  : 'bg-white/15 hover:bg-white/25 text-white'
-                              }`}
-                            >
-                              {listening ? (
-                                <MicOff className="w-4 h-4" />
-                              ) : (
-                                <Mic className="w-4 h-4" />
-                              )}
-                            </button>
-                          </div>
-                        )}
-                      </>
-                    )}
+                    <p className="text-xs text-slate-300 truncate">{nextLesson.summary}</p>
                   </div>
                 </div>
               </div>
@@ -876,9 +1006,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             type="button"
                             onClick={() => {
                               setSelectedWordIdx(idx);
-                              setSpokenEval(null);
-                              setSpokenError(null);
-                              playAudio(item.term, `preview-${idx}`);
                             }}
                             className={`text-left px-3.5 py-2.5 rounded-2xl transition-all cursor-pointer min-w-0 flex items-center justify-between gap-2 ${
                               active
@@ -901,15 +1028,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 {item.translation}
                               </div>
                             </div>
-                            <Volume2
-                              className={`w-3.5 h-3.5 shrink-0 ${
-                                speakingKey === `preview-${idx}`
-                                  ? 'text-emerald-400'
-                                  : active
-                                  ? 'text-emerald-300'
-                                  : 'text-slate-400'
-                              }`}
-                            />
                           </button>
                         );
                       })}
@@ -962,24 +1080,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           </div>
                         )}
 
-                        {(spokenEval || spokenError) && (
-                          <div className="px-3 py-2 rounded-xl bg-white text-xs font-medium shadow-xs">
-                            {spokenError ? (
-                              <span className="text-rose-700">{spokenError}</span>
-                            ) : (
-                              spokenEval && (
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-slate-700 truncate">
-                                    {spokenEval.feedback}
-                                  </span>
-                                  <span className="font-mono font-bold text-emerald-700 shrink-0 tabular-nums">
-                                    {spokenEval.score}%
-                                  </span>
-                                </div>
-                              )
-                            )}
-                          </div>
-                        )}
 
                         <p className="text-[11px] text-slate-600 leading-snug truncate">
                           <span className="font-semibold text-amber-700">Tip: </span>
@@ -1041,19 +1141,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            playAudio(
-                              builderPuzzle.targetNative,
-                              `builder-hint-${activeBuilderItem.id}`
-                            )
-                          }
-                          aria-label="Hear target phrase"
-                          className="w-8 h-8 rounded-full bg-white hover:bg-sky-100 text-sky-700 shadow-xs flex items-center justify-center cursor-pointer"
-                        >
-                          <Volume2 className="w-3.5 h-3.5" />
-                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -1174,13 +1261,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       role="button"
                       tabIndex={0}
                       onClick={() => {
-                        playFeedbackTone('flip');
                         setFlashFlipped((f) => !f);
                       }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          playFeedbackTone('flip');
                           setFlashFlipped((f) => !f);
                         }
                       }}
@@ -1232,16 +1317,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => playAudio(activeFlashItem.term, `flash-${activeFlashItem.id}`)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        <Volume2 className="w-3.5 h-3.5" />
-                        <span>Listen</span>
-                      </button>
-
+                    <div className="flex items-center justify-end gap-2">
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
@@ -1295,7 +1371,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                     <div className="max-h-[228px] overflow-y-auto space-y-1.5 pr-1">
                       {filteredChapterPhrases.map((item) => {
-                        const isPlaying = speakingKey === `pb-${item.id}`;
                         const glossList = (item.wordBreakdown ?? item.exampleBreakdown ?? []).slice(
                           0,
                           4
@@ -1326,19 +1401,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 </div>
                               )}
                             </div>
-
-                            <button
-                              type="button"
-                              onClick={() => playAudio(item.term, `pb-${item.id}`)}
-                              aria-label={`Listen to ${item.term}`}
-                              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                                isPlaying
-                                  ? 'bg-slate-900 text-white'
-                                  : 'bg-white hover:bg-sky-100 text-sky-700 shadow-xs'
-                              }`}
-                            >
-                              <Volume2 className="w-3.5 h-3.5" />
-                            </button>
                           </div>
                         );
                       })}
@@ -1507,7 +1569,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            playFeedbackTone('success');
                             onClaimQuest(q.id, q.rewardXP);
                           }}
                           className="w-full py-1 rounded-lg bg-slate-900 hover:bg-emerald-600 text-white text-[10px] font-bold transition-colors cursor-pointer"

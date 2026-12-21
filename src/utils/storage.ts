@@ -56,6 +56,15 @@ export function createInitialProgress(): UserProgressState {
     completedPronunciations: [],
     lessonStars: {},
     completedSideQuests: [],
+    blendCourseIds: [],
+    blendEnabled: false,
+    blendPresets: [],
+    blendCompletedIds: [],
+    dailyPace: 'steady',
+    trickyItemIds: [],
+    lastBackupDate: null,
+    showPhonetics: true,
+    lessonFontScale: 'md',
     flashcards: {},
     quizHistory: [],
     reminders: {
@@ -80,6 +89,21 @@ export function loadProgress(): UserProgressState {
       ...parsed,
       lessonStars: parsed.lessonStars ?? {},
       completedSideQuests: parsed.completedSideQuests ?? [],
+      blendCourseIds: Array.isArray(parsed.blendCourseIds) ? parsed.blendCourseIds : [],
+      blendEnabled: Boolean(parsed.blendEnabled),
+      blendPresets: Array.isArray(parsed.blendPresets) ? parsed.blendPresets : [],
+      blendCompletedIds: Array.isArray(parsed.blendCompletedIds) ? parsed.blendCompletedIds : [],
+      dailyPace:
+        parsed.dailyPace === 'baby' || parsed.dailyPace === 'deep'
+          ? parsed.dailyPace
+          : 'steady',
+      trickyItemIds: Array.isArray(parsed.trickyItemIds) ? parsed.trickyItemIds : [],
+      lastBackupDate: typeof parsed.lastBackupDate === 'string' ? parsed.lastBackupDate : null,
+      showPhonetics: parsed.showPhonetics !== false,
+      lessonFontScale:
+        parsed.lessonFontScale === 'sm' || parsed.lessonFontScale === 'lg'
+          ? parsed.lessonFontScale
+          : 'md',
       reminders: {
         ...fallback.reminders,
         ...(parsed.reminders || {}),

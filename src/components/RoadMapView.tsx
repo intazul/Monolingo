@@ -8,34 +8,27 @@ import {
   ChevronDown,
   Compass,
   Flag,
+  Grid,
+  Layers,
   Lock,
-  Mic,
-  MicOff,
   Play,
   RotateCcw,
   Search,
   ShieldCheck,
   Sparkles,
   Star,
-  Volume2,
   X,
 } from 'lucide-react';
 import {CEFR_LEVELS} from '../data/courses';
 import type {DeepLesson} from '../data/deepLessons';
 import type {CEFRLevel, LanguageCourse} from '../types/curriculum';
-import {
-  evaluatePronunciation,
-  isSpeechRecognitionSupported,
-  playFeedbackTone,
-  speakPhrase,
-  startVoiceRecognition,
-} from '../utils/audioSpeech';
 import type {MemoryVaultEntry} from '../utils/srsMemory';
 
 interface RoadMapViewProps {
   course: LanguageCourse;
   lessons: DeepLesson[];
   completedLessonIds: string[];
+  blendCompletedIds?: string[];
   lessonStars: Record<string, number>;
   completedSideQuests: string[];
   memoryVault: Record<string, MemoryVaultEntry>;
@@ -113,6 +106,7 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
   course,
   lessons,
   completedLessonIds,
+  blendCompletedIds = [],
   lessonStars,
   completedSideQuests,
   memoryVault,
@@ -126,17 +120,15 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
 }) => {
   const [lockedNotice, setLockedNotice] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'incomplete' | 'blend'>('all');
+  const [showChapterGrid, setShowChapterGrid] = useState(false);
   const [collapsedUnits, setCollapsedUnits] = useState<Record<number, boolean>>({});
-  const [speakingLessonId, setSpeakingLessonId] = useState<string | null>(null);
-  const [activeSideQuestListening, setActiveSideQuestListening] = useState<string | null>(null);
-  const [sideQuestFeedback, setSideQuestFeedback] = useState<Record<string, string>>({});
 
   const currentStopRef = useRef<HTMLDivElement | null>(null);
   const unitRefs = useRef<Record<number, HTMLElement | null>>({});
-  const stopRecRef = useRef<(() => void) | null>(null);
-  const micSupported = useMemo(() => isSpeechRecognitionSupported(), []);
 
   const completedSet = useMemo(() => new Set(completedLessonIds), [completedLessonIds]);
+  const blendSet = useMemo(() => new Set(blendCompletedIds), [blendCompletedIds]);
   const sideQuestSet = useMemo(() => new Set(completedSideQuests), [completedSideQuests]);
 
   const unlockedLessonNumber = useMemo(() => {
@@ -224,29 +216,39 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const filteredUnits = useMemo(() => {
-    if (!normalizedQuery) return units;
     return units
       .map((u) => {
         const unitMatches =
+          !normalizedQuery ||
           u.unitTitle.toLowerCase().includes(normalizedQuery) ||
           u.level.toLowerCase().includes(normalizedQuery);
-        const matchingItems = unitMatches
+        let matchingItems = unitMatches
           ? u.items
           : u.items.filter(
               (l) =>
                 l.title.toLowerCase().includes(normalizedQuery) ||
                 l.focusSkill.toLowerCase().includes(normalizedQuery) ||
-                l.grammarTitle.toLowerCase().includes(normalizedQuery) ||
+                l.summary.toLowerCase().includes(normalizedQuery) ||
                 l.teachItems.some(
                   (it) =>
                     it.term.toLowerCase().includes(normalizedQuery) ||
                     it.translation.toLowerCase().includes(normalizedQuery)
                 )
             );
+        if (statusFilter === 'incomplete') {
+          matchingItems = matchingItems.filter((l) => !completedSet.has(l.id));
+        } else if (statusFilter === 'blend') {
+          matchingItems = matchingItems.filter((l) => blendSet.has(l.id));
+        }
         return {...u, items: matchingItems};
       })
       .filter((u) => u.items.length > 0);
-  }, [units, normalizedQuery]);
+  }, [units, normalizedQuery, statusFilter, completedSet, blendSet]);
+
+  const blendCompletedCourseCount = useMemo(
+    () => lessons.filter((l) => blendSet.has(l.id)).length,
+    [lessons, blendSet]
+  );
 
   // Summary metrics for Trophy Showcase
   const completedCount = useMemo(
@@ -296,26 +298,28 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
     onOpenLesson(lesson);
   };
 
-  const handlePreviewAudio = (
-    e: React.MouseEvent,
-    lessonId: string,
-    text: string
-  ) => {
-    e.stopPropagation();
-    speakPhrase(text, {
-      lang: course.speechLang,
-      onStart: () => setSpeakingLessonId(lessonId),
-      onEnd: () => setSpeakingLessonId(null),
-    });
-  };
 
   const handleJumpToLevel = (level: CEFRLevel) => {
     setSearchQuery('');
+    setStatusFilter('all');
     const firstUnit = units.find((u) => u.level === level);
     if (!firstUnit) return;
     setCollapsedUnits((prev) => ({...prev, [firstUnit.unitNumber]: false}));
     window.setTimeout(() => {
       unitRefs.current[firstUnit.unitNumber]?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 60);
+  };
+
+  const handleJumpToChapter = (unitNumber: number) => {
+    setSearchQuery('');
+    setStatusFilter('all');
+    setShowChapterGrid(false);
+    setCollapsedUnits((prev) => ({...prev, [unitNumber]: false}));
+    window.setTimeout(() => {
+      unitRefs.current[unitNumber]?.scrollIntoView({
         behavior: 'smooth',
         block: 'start',
       });
@@ -333,38 +337,6 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
     setCollapsedUnits(next);
   };
 
-  const handleSideQuestSpeak = (
-    sideQuestId: string,
-    targetPhrase: string
-  ) => {
-    if (activeSideQuestListening === sideQuestId) {
-      stopRecRef.current?.();
-      setActiveSideQuestListening(null);
-      return;
-    }
-    setActiveSideQuestListening(sideQuestId);
-    stopRecRef.current = startVoiceRecognition(course.speechLang, {
-      onResult: ({transcript}) => {
-        const res = evaluatePronunciation(targetPhrase, transcript);
-        if (res.score >= 45) {
-          playFeedbackTone('success');
-          onCompleteSideQuest(sideQuestId, 15);
-          setSideQuestFeedback((prev) => ({
-            ...prev,
-            [sideQuestId]: `${res.score}% match — Side-Quest Cleared (+15 XP)!`,
-          }));
-        } else {
-          setSideQuestFeedback((prev) => ({
-            ...prev,
-            [sideQuestId]: `${res.score}% ("${transcript}") — Try speaking once more clearly.`,
-          }));
-        }
-      },
-      onError: (msg) =>
-        setSideQuestFeedback((prev) => ({...prev, [sideQuestId]: msg})),
-      onEnd: () => setActiveSideQuestListening(null),
-    });
-  };
 
   return (
     <div className="relative min-h-screen w-full overflow-x-hidden bg-[#FAF8F3] text-slate-900">
@@ -502,7 +474,7 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search lessons, phrases, or grammar topics..."
+              placeholder="Search lessons or phrases..."
               aria-label="Search road map lessons or phrases"
               className="w-full pl-9 pr-9 py-2.5 rounded-full bg-white/95 ring-1 ring-slate-900/[0.06] shadow-[0_6px_20px_rgba(120,86,20,0.06)] text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400/60"
             />
@@ -535,6 +507,124 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
             ))}
           </div>
         </div>
+
+        {/* Status Filter Chips & 72-Chapter Overview Grid Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {(
+              [
+                {id: 'all', label: 'All'},
+                {id: 'incomplete', label: 'Not Done'},
+                {id: 'blend', label: `Blend (${blendCompletedCourseCount})`},
+              ] as const
+            ).map((chip) => {
+              const active = statusFilter === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => setStatusFilter(chip.id)}
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-slate-950 text-white shadow-xs'
+                      : 'bg-white/90 text-slate-600 hover:text-slate-950 ring-1 ring-slate-900/[0.06]'
+                  }`}
+                >
+                  {chip.id === 'blend' && <Layers className="w-3 h-3 shrink-0" />}
+                  <span>{chip.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowChapterGrid((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+              showChapterGrid
+                ? 'bg-amber-500 text-white shadow-xs'
+                : 'bg-white/90 text-slate-700 hover:bg-white ring-1 ring-slate-900/[0.06]'
+            }`}
+          >
+            <Grid className="w-3.5 h-3.5" />
+            <span>{showChapterGrid ? 'Hide Chapter Grid' : `${units.length}-Chapter Grid`}</span>
+          </button>
+        </div>
+
+        {/* Compact Chapter Mastery Overview Grid */}
+        {showChapterGrid && (
+          <section
+            aria-label="Chapter mastery overview grid"
+            className="p-4 rounded-[28px] bg-white/95 backdrop-blur-xl ring-1 ring-slate-900/[0.05] shadow-[0_14px_38px_-10px_rgba(120,86,20,0.09)] space-y-3 animate-panel-reveal"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="font-bold text-slate-900">
+                All {units.length} Chapters · Jump to any chapter
+              </span>
+              <div className="flex items-center gap-3 font-mono text-[10px] text-slate-500">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                  Done
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-amber-400" />
+                  In Progress
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-slate-200" />
+                  Open
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-6 sm:grid-cols-9 md:grid-cols-12 gap-1.5">
+              {units.map((u) => {
+                const done = u.items.filter((l) => completedSet.has(l.id)).length;
+                const allDone = done === u.items.length && u.items.length > 0;
+                const inProg = done > 0 && !allDone;
+                const anyBlend = u.items.some((l) => blendSet.has(l.id));
+                const chStars = u.items.reduce(
+                  (acc, l) => acc + (completedSet.has(l.id) ? lessonStars[l.id] ?? 3 : 0),
+                  0
+                );
+                return (
+                  <button
+                    key={u.unitNumber}
+                    type="button"
+                    onClick={() => handleJumpToChapter(u.unitNumber)}
+                    title={`Ch ${u.unitNumber}: ${u.unitTitle} (${done}/${u.items.length}${anyBlend ? ' · Blend' : ''})`}
+                    className={`relative rounded-xl py-2 px-1 flex flex-col items-center justify-center transition-all cursor-pointer hover:scale-105 ring-1 ${
+                      allDone
+                        ? 'bg-emerald-500 text-white ring-emerald-600/30 shadow-xs'
+                        : inProg
+                        ? 'bg-amber-50 text-amber-900 ring-amber-300/70'
+                        : 'bg-slate-50/90 text-slate-600 ring-slate-900/[0.05] hover:bg-slate-100'
+                    }`}
+                  >
+                    <span className="text-[11px] font-mono font-bold tabular-nums leading-none">
+                      {u.unitNumber}
+                    </span>
+                    <span
+                      className={`text-[9px] font-mono mt-1 leading-none tabular-nums ${
+                        allDone ? 'text-emerald-50' : inProg ? 'text-amber-700' : 'text-slate-400'
+                      }`}
+                    >
+                      {allDone ? `★${chStars}` : `${done}/${u.items.length}`}
+                    </span>
+                    {anyBlend && (
+                      <span
+                        aria-hidden="true"
+                        className={`w-1.5 h-1.5 rounded-full absolute top-1 right-1 ${
+                          allDone ? 'bg-white' : 'bg-sky-500'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* Locked Explanation Banner */}
         {lockedNotice && (
@@ -570,11 +660,18 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
         {filteredUnits.length === 0 && (
           <div className="p-10 rounded-3xl bg-white/90 text-center space-y-3 shadow-[0_10px_30px_rgba(15,23,42,0.05)]">
             <p className="text-sm font-semibold text-slate-700">
-              No lessons or phrases matched “{searchQuery}”.
+              {statusFilter === 'blend'
+                ? 'No stops completed in Blend Mode for this language yet.'
+                : statusFilter === 'incomplete' && !searchQuery
+                ? 'Every stop on this path is completed!'
+                : `No lessons or phrases matched “${searchQuery}”.`}
             </p>
             <button
               type="button"
-              onClick={() => setSearchQuery('')}
+              onClick={() => {
+                setSearchQuery('');
+                setStatusFilter('all');
+              }}
               className="px-4 py-2 rounded-full bg-amber-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
             >
               Show All {lessons.length} Stops
@@ -692,7 +789,6 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
 
                       const stars = isCompleted ? lessonStars[lesson.id] ?? 3 : 0;
                       const weakCount = memoryWeakSpotsByLesson[lesson.lessonNumber] ?? 0;
-                      const previewItem = lesson.teachItems[0];
                       const showUnlockSweep = justUnlockedLesson === lesson.lessonNumber;
                       const totalTests =
                         isExam || isRevision
@@ -781,6 +877,15 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
                                   {isLocked && <Lock className="w-3 h-3" />}
                                   {isCompleted ? 'Done' : isCurrent ? 'Glowing Active' : 'Locked'}
                                 </span>
+                                {blendSet.has(lesson.id) && (
+                                  <span
+                                    title="Completed together in Blend Mode"
+                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-sky-50 text-sky-700 ring-1 ring-sky-200/70 text-[9px] font-bold"
+                                  >
+                                    <Layers className="w-2.5 h-2.5" />
+                                    Blend
+                                  </span>
+                                )}
                               </div>
 
                               <div className="flex items-center gap-2">
@@ -807,36 +912,14 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
                               </div>
                             </div>
 
-                            {/* Title & Audio Preview Button (Works Even When Locked!) */}
-                            <div className="flex items-start justify-between gap-2.5">
-                              <div className="min-w-0">
-                                <h3 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
-                                  {lesson.title}
-                                </h3>
-                                <p className="text-[11px] text-slate-600 mt-0.5">
-                                  {lesson.grammarTitle} · {lesson.focusSkill}
-                                </p>
-                              </div>
-
-                              {previewItem && (
-                                <button
-                                  type="button"
-                                  onClick={(e) =>
-                                    handlePreviewAudio(e, lesson.id, previewItem.term)
-                                  }
-                                  aria-label={`Listen to preview phrase for ${lesson.title}`}
-                                  title={`Preview audio: ${previewItem.term}`}
-                                  className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                                    speakingLessonId === lesson.id
-                                      ? 'bg-amber-500 text-white'
-                                      : isRevision
-                                      ? 'bg-sky-50 hover:bg-sky-100 text-sky-700'
-                                      : 'bg-amber-50 hover:bg-amber-100 text-amber-800'
-                                  }`}
-                                >
-                                  <Volume2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
+                            {/* Title & Summary */}
+                            <div className="min-w-0">
+                              <h3 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
+                                {lesson.title}
+                              </h3>
+                              <p className="text-[11px] text-slate-600 mt-0.5">
+                                {lesson.focusSkill} · {lesson.summary}
+                              </p>
                             </div>
 
                             {/* Exact Taught Concepts Preview (Visible Even When Locked) */}
@@ -1122,61 +1205,17 @@ export const RoadMapView: React.FC<RoadMapViewProps> = ({
                               </div>
 
                               <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    speakPhrase(sideQuestPhrase.term, {lang: course.speechLang, phonetic: sideQuestPhrase.phonetic})
-                                  }
-                                  aria-label="Listen to side-quest phrase"
-                                  className="w-8 h-8 rounded-full bg-white shadow-xs hover:bg-sky-50 text-sky-700 flex items-center justify-center cursor-pointer"
-                                >
-                                  <Volume2 className="w-3.5 h-3.5" />
-                                </button>
-
-                                {micSupported ? (
+                                {!sideQuestDone && (
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      handleSideQuestSpeak(sideQuestId, sideQuestPhrase.term)
-                                    }
-                                    aria-label="Speak side-quest phrase"
-                                    className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer ${
-                                      activeSideQuestListening === sideQuestId
-                                        ? 'bg-rose-600 text-white'
-                                        : 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white shadow-xs'
-                                    }`}
+                                    onClick={() => onCompleteSideQuest(sideQuestId, 15)}
+                                    className="px-3 py-1.5 rounded-full bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold cursor-pointer"
                                   >
-                                    {activeSideQuestListening === sideQuestId ? (
-                                      <MicOff className="w-3.5 h-3.5" />
-                                    ) : (
-                                      <Mic className="w-3.5 h-3.5" />
-                                    )}
+                                    Mark Practiced
                                   </button>
-                                ) : (
-                                  !sideQuestDone && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        speakPhrase(sideQuestPhrase.term, {
-                                          lang: course.speechLang,
-                                          phonetic: sideQuestPhrase.phonetic,
-                                        });
-                                        onCompleteSideQuest(sideQuestId, 15);
-                                      }}
-                                      className="px-3 py-1.5 rounded-full bg-amber-500 text-white text-xs font-semibold cursor-pointer"
-                                    >
-                                      Complete
-                                    </button>
-                                  )
                                 )}
                               </div>
                             </div>
-
-                            {sideQuestFeedback[sideQuestId] && (
-                              <p className="mt-2 text-xs font-medium text-slate-700">
-                                {sideQuestFeedback[sideQuestId]}
-                              </p>
-                            )}
                           </div>
                         </div>
                       </div>
